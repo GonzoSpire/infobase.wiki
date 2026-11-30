@@ -167,6 +167,7 @@ var rows = await session.BalanceAndTurnoversAsync<StockMovement, StockFlowRow>(
 `TurnoversAsync`, `BalanceAndTurnoversAsync` and `QueryAsync` read into `TRow`. `RecordsAsync`, the slices and `BalanceAsync` read into the record class `T`.
 
 - A column fills the public instance property with a public setter whose name is the PascalCase form of the column name: `quantity_income` becomes `QuantityIncome`. The match is exact.
+- Into the record class `T`, a column goes first to the field that stores it, whatever the name of its property: a custom `ColumnName` reads back. See [A custom column name](Registers#a-custom-column-name).
 - A property without a column keeps its default. A column without a property is ignored.
 - A row type where no property matches any column is a mistake: `InvalidOperationException`.
 - `TRow` needs a parameterless constructor.

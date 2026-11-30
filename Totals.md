@@ -58,7 +58,7 @@ A write corrects the totals itself, in the transaction of its movements. The tot
 
 **2. The horizon is read.** When it is behind the start of the interval after the current one, the write opens every interval up to it: it is the first write after the start of an interval. Every row of the previous interval goes to the new one with the movements in between added, the rows of zeros included; the rows of zeros left behind go.
 
-**3. The stored records of the recorder are read**, then the movements are written as for every register: [Record sets](Record-Sets#what-a-write-does).
+**3. The stored records of the recorder are read**, then the movements are written as for every register: [Record sets](Record-Sets#what-a-write-does). The records are read into the record class through the names of its columns, so a register with [names of its own](Registers#a-custom-column-name) is kept the same way.
 
 **4. The totals are corrected by the difference.** The stored records count negative and the records of the set positive, per combination of dimensions and period. A difference goes to the start of every interval after its period, up to the horizon: an existing row gets it added, and a combination without a row gets one with it, as its balance was zero. The rows brought to zero go, but for the one of the latest interval.
 

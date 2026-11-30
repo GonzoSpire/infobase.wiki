@@ -83,7 +83,7 @@ The base classes carry the properties that every register stores the same way. W
 
 Both field attributes take two optional settings:
 
-- `ColumnName` replaces the snake_case form of the property name. See [A custom column name](#a-custom-column-name) before you use it.
+- `ColumnName` replaces the snake_case form of the property name. See [A custom column name](#a-custom-column-name).
 - `SqlType` replaces the PostgreSQL type derived from the property.
 
 A field can be a `Guid`, a `string`, a `bool`, a `short`, an `int`, a `long`, a `float`, a `double`, a `decimal`, a `DateTimeOffset`, a `DateTime` or a `DateOnly`, nullable or not. The PostgreSQL type of each is listed in [Storage](Storage#column-types).
@@ -193,4 +193,25 @@ A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `Sql
 
 ## A custom column name
 
-`ColumnName` writes and does not read back into the record class. A property `PriceType` declared with `ColumnName = "price_kind"` is stored in `price_kind`, and a condition on `x.PriceType` works. But `RecordsAsync`, `BalanceAsync` and the slices leave the property at its default, without an error: a column is matched to a property by the snake_case form of the property name alone. The value comes back only into a row class of `QueryAsync` or of a turnover table that has a property to match the column, `PriceKind`. Prefer property names whose snake_case form is the column you want.
+`ColumnName` replaces the snake_case form of the property name everywhere: the column of the table, the column a condition speaks of, and the column the record is read back from. The property can be called as the application likes.
+
+```csharp
+[InformationRegister("rates", Periodicity = RegisterPeriodicity.Day)]
+public sealed class Rate : InformationRecord
+{
+    [Dimension(ColumnName = "currency_code")]
+    public string Currency { get; set; } = string.Empty;
+
+    [Resource(ColumnName = "rate")]
+    public decimal Value { get; set; }
+}
+
+// The columns are `currency_code` and `rate`.
+await session.WriteAsync(new RegisterSet<Rate> { Records = { new Rate { Period = day, Currency = euro, Value = 3.4m } } });
+
+// The records come back into Currency and Value, and a condition names the property.
+var records = await session.RecordsAsync<Rate>(x => x.Currency == euro);
+// One record, with Value 3.4.
+```
+
+Into the record class the register tells where a field is stored, so its column goes to its field whatever the property is called. A row class has no register to ask: its properties go by the names of the columns. A resource declared with `ColumnName = "qty"` answers the column `qty_income` in a turnover table, so a row class needs `QtyIncome` there, as [Rows](Virtual-Tables#rows) says.
