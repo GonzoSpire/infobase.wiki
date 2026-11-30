@@ -1,0 +1,185 @@
+# Registers
+
+A register is one table in the schema `reg` that stores the records of one record class. The class is declared with attributes, and they say what kind of register it is.
+
+There are two kinds, and each comes in two forms:
+
+| | Information, independent | Information, subordinate to a recorder | Accumulation, balance | Accumulation, turnover |
+|---|---|---|---|---|
+| Attribute | `[InformationRegister]` | `[InformationRegister(WriteMode = RegisterWriteMode.RecorderSubordinate)]` | `[AccumulationRegister]` | `[AccumulationRegister(Kind = AccumulationRegisterKind.Turnover)]` |
+| Periodicity | `Periodicity` of the attribute; `NonPeriodic` by default | `Periodicity` of the attribute | always `Second` | always `Second` |
+| Standard columns | `period`, when periodic | `period` when periodic, `recorder`, `line_number` | `period`, `recorder`, `line_number`, `movement` | `period`, `recorder`, `line_number` |
+| Primary key | the dimensions, with `period` in front when periodic | `recorder`, `line_number` | `recorder`, `line_number` | `recorder`, `line_number` |
+| The period of a record comes from | the record | the record | `set.Period`, one for the set | `set.Period`, one for the set |
+| Resources and requisites | any | any | at least one resource; no requisite | at least one resource |
+| Writing a set | replaces the records with the same key; deletes those matching `Filter` first | replaces every record of the recorder | replaces every record of the recorder | replaces every record of the recorder |
+| Virtual tables | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `Balance`, `Turnovers`, `BalanceAndTurnovers` | `Records`, `Turnovers` |
+
+An information register keeps a value per combination of dimensions: a price, a setting, a course. An accumulation register keeps movements written by recorders and sums them. A balance register leaves a balance, because every movement is an income or an expense; a turnover register only adds up.
+
+An information register subordinate to a recorder can have no periodicity, and it has none unless `Periodicity` is set. It then has no `period` column: `RecordsAsync` works, and a slice throws, as for any register without periodicity.
+
+A periodic register with dimensions gets an index on the dimensions and the period. An independent register needs a key, so it has a periodicity or at least one dimension.
+
+## Declaring a register
+
+A record class has one of the two register attributes and inherits its base class. A field is a property marked as a dimension, a resource or a requisite.
+
+```csharp
+using Infobase;
+using Infobase.Registers;
+
+// An information register: a price holds for a day, and anyone may write it.
+[InformationRegister("prices", Periodicity = RegisterPeriodicity.Day)]
+public sealed class Price : InformationRecord
+{
+    [Dimension] public Guid Nomenclature { get; set; }
+    [Dimension] public Guid PriceType { get; set; }
+    [Resource] public decimal Value { get; set; }
+    [Requisite] public string? Note { get; set; }
+}
+
+// A balance register: its movements are written by recorders, and every one has a direction.
+[AccumulationRegister("stock")]
+public sealed class StockMovement : AccumulationRecord
+{
+    [Dimension] public Guid Warehouse { get; set; }
+    [Dimension] public Guid Nomenclature { get; set; }
+    [Resource] public decimal Quantity { get; set; }
+    [Resource] public decimal Amount { get; set; }
+}
+
+// A turnover register: its records only add up, and it may keep a requisite.
+[AccumulationRegister("sales", Kind = AccumulationRegisterKind.Turnover)]
+public sealed class Sale : AccumulationRecord
+{
+    [Dimension] public Guid Warehouse { get; set; }
+    [Resource] public decimal Quantity { get; set; }
+    [Requisite] public Guid? Order { get; set; }
+}
+```
+
+The name of a register names its table and its constraints: a lowercase letter, then lowercase letters, digits or underscores, up to 59 characters.
+
+### The standard properties
+
+The base classes carry the properties that every register stores the same way. Which of them a table has depends on the kind of the register.
+
+| Property | Meaning | Stored by |
+|---|---|---|
+| `Period` | The period of the record. | Periodic registers |
+| `Recorder` | The recorder that owns the record. | Registers subordinate to a recorder |
+| `LineNumber` | The line number of the record in the set of its recorder. Assigned when the set is written. | Registers subordinate to a recorder |
+| `Movement` | The direction of the movement: `MovementType.Income` or `MovementType.Expense`. | Balance registers |
+
+### The fields
+
+| Attribute | Role |
+|---|---|
+| `[Dimension]` | A part of the key of a record. The virtual tables group by all the dimensions. |
+| `[Resource]` | The value that balances and turnovers are calculated for. |
+| `[Requisite]` | Data of a record that takes no part in calculations. |
+
+Both field attributes take two optional settings:
+
+- `ColumnName` replaces the snake_case form of the property name. See [A custom column name](#a-custom-column-name) before you use it.
+- `SqlType` replaces the PostgreSQL type derived from the property.
+
+A field can be a `Guid`, a `string`, a `bool`, a `short`, an `int`, a `long`, a `float`, a `double`, a `decimal`, a `DateTimeOffset`, a `DateTime` or a `DateOnly`, nullable or not. The PostgreSQL type of each is listed in [Storage](Storage#column-types).
+
+The columns of a table go by kind, not by declaration: all the dimensions, then all the resources, then all the requisites. The order of declaration holds inside a group only.
+
+## The rules
+
+The store refuses a record class that cannot be stored in one table. All of it is checked when the store is built, with `Register<T>()` or `RegisterFrom`, and nothing reaches the database. The exception is `InvalidOperationException`; the last column quotes the fragment its message has.
+
+The class:
+
+| Rule | The message says |
+|---|---|
+| It has exactly one of `[InformationRegister]` and `[AccumulationRegister]`. | "has both" or "has neither" |
+| It is a non-abstract class with a public parameterless constructor. | "public parameterless constructor" |
+| An information register inherits `InformationRecord` and not `AccumulationRecord`. | "must inherit InformationRecord" |
+| An accumulation register inherits `AccumulationRecord`. | "must inherit AccumulationRecord" |
+| Its name matches `^[a-z][a-z0-9_]{0,58}$`. | "must start with a lowercase letter" |
+| An accumulation register has at least one `[Resource]`. | "at least one [Resource]" |
+| A balance register has no `[Requisite]`: only a turnover register stores requisites. | "only a turnover register stores requisites" |
+| An independent register has a periodicity or a dimension, so its records have a key. | "have no key" |
+
+A field:
+
+| Rule | The message says |
+|---|---|
+| It is a public instance property with a public getter and setter. | "public getter and setter" |
+| Its column is not `period`, `recorder`, `line_number` or `movement`: every register table uses them for its own columns. | "which every register table uses" |
+| No other field of the class has the same column. | "more than one field with the column" |
+| Its type is one of the supported ones. | `NotSupportedException`: "is not supported for a field of a register" |
+
+The model of the store:
+
+| Rule | The message says |
+|---|---|
+| A record class is registered once. `Register<Price>()` together with a `RegisterFrom` that finds `Price` is twice. | "is registered more than once" |
+| A name is used by one record class only. | "is used by more than one record class" |
+| Exactly one of a connection string and a data source is set. This check comes before any register is inspected. | "exactly one of a connection string or a data source" |
+
+At run time, an operation that does not fit the register is refused with `InvalidOperationException`:
+
+| The operation | The message says |
+|---|---|
+| A record class that is not a register of the store. | "is not a register of this store" |
+| An operation of another kind: a slice of an accumulation register, turnovers of an information register. | "is a register of kind" |
+| A slice of a register without periodicity. | "has no periodicity" |
+| `Balance` or `BalanceAndTurnovers` of a turnover register. | "has no balances" |
+
+## Registering
+
+A register belongs to a store when it is registered in the settings of the store.
+
+```csharp
+await using var store = new InfobaseStore(options => options
+    .WithConnectionString(connectionString)
+    .Register<Price>()
+    .Register<StockMovement>()
+    .RegisterFrom(typeof(Sale).Assembly));
+```
+
+| Method | Meaning |
+|---|---|
+| `Register<T>()` | Adds the register of a record class. |
+| `Register(Type recordType)` | The same, with a type that the application has at run time. |
+| `RegisterFrom(Assembly assembly)` | Adds every marked non-abstract class of an assembly, in the order of their full names. |
+
+The store does not connect when it is built: the connection string is first used by `EnsureCreatedAsync` or `OpenSessionAsync`. A data source given with `WithDataSource` stays open when the store is disposed; one built from a connection string closes with the store.
+
+## Reading the model
+
+`store.Model` is the model of the store: the registers, by record class. Its types are in `Infobase.Metadata`; a `RegisterDefinition` and its `RegisterField` are in `Infobase.Registers`.
+
+```csharp
+var register = store.Model.Get<StockMovement>();   // throws when the class is not a register of the store
+
+foreach (var definition in store.Model.Registers)
+{
+    Console.WriteLine($"{definition.Name}: {definition.QuotedTableName}");
+}
+```
+
+`RegisterDefinition` describes one register:
+
+| Property | Meaning |
+|---|---|
+| `RecordType`, `Name` | The record class and the name, which is also the name of the table. |
+| `Kind` | `RegisterKind.Information` or `RegisterKind.Accumulation`. |
+| `AccumulationKind` | `AccumulationRegisterKind.Balance` or `Turnover`; null for an information register. |
+| `Periodicity`, `WriteMode` | The periodicity and the write mode. |
+| `IsPeriodic`, `HasRecorder`, `HasMovement` | Whether the table has the column `period`, the columns `recorder` and `line_number`, the column `movement`. |
+| `Dimensions`, `Resources`, `Requisites`, `Fields` | The fields by kind; `Fields` is all of them. |
+| `KeyColumns` | The columns of the primary key. |
+| `QuotedTableName` | The table quoted for SQL, for example `"reg"."prices"`. |
+
+A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `SqlType`, the `IsNullable` and the `ClrType`.
+
+## A custom column name
+
+`ColumnName` writes and does not read back into the record class. A property `PriceType` declared with `ColumnName = "price_kind"` is stored in `price_kind`, and a condition on `x.PriceType` works. But `RecordsAsync`, `BalanceAsync` and the slices leave the property at its default, without an error: a column is matched to a property by the snake_case form of the property name alone. The value comes back only into a row class of `QueryAsync` or of a turnover table that has a property to match the column, `PriceKind`. Prefer property names whose snake_case form is the column you want.

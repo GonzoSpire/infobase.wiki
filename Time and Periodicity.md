@@ -1,0 +1,86 @@
+# Time and periodicity
+
+## The period of a record
+
+`Period` of a record is a `DateTimeOffset`. An information register takes it from every record. An accumulation register has one period for the whole set of a recorder, `set.Period`: all the records of the set receive it.
+
+When a record is written, its period is rounded down to the periodicity of its register. So a combination of dimensions has at most one record per interval, and a price written at 10:30 and at 21:30 of one day is one price, written twice. An accumulation register is always exact to a second: the fractions of a second are dropped. A register without periodicity stores no period: the property keeps the value it was given, and nothing reads it.
+
+## The intervals
+
+| `RegisterPeriodicity` | An interval starts |
+|---|---|
+| `NonPeriodic` | There is no period. |
+| `Second` | At every second; the fractions of a second are dropped. |
+| `Day` | At midnight of every day. |
+| `Week` | On Monday. |
+| `Decade` | On days 1, 11 and 21 of the month. |
+| `Month` | On the first day of the month. |
+| `Quarter` | On the first of January, April, July and October. |
+| `HalfYear` | On the first of January and the first of July. |
+| `Year` | On the first of January. |
+
+`RegisterPeriod.Normalize(periodicity, value, timeZone)` rounds one moment down. For 15 March 2026 at 10:30:45.678, in a zone at UTC+3:
+
+| Periodicity | The start of the interval |
+|---|---|
+| `Second` | 15 March 2026, 10:30:45 |
+| `Day` | 15 March 2026, midnight |
+| `Week` | Monday 9 March 2026: the 15th is a Sunday |
+| `Decade` | 11 March 2026: days 1 to 10 start on the 1st, 11 to 20 on the 11th, 21 to the end of the month on the 21st |
+| `Month` | 1 March 2026 |
+| `Quarter` | 1 April 2026, for a moment of 15 May 2026 |
+| `HalfYear` | 1 July 2026, for a moment of 15 September 2026 |
+| `Year` | 1 January 2026 |
+
+## Moments and boundaries
+
+A slice and a balance are built on a `RegisterMoment`. It is a moment or a boundary, and the difference is what happens to the records with the period equal to it:
+
+| | The records with the period equal to it | `SliceLastAsync` | `SliceFirstAsync` | `BalanceAsync` |
+|---|---|---|---|---|
+| A moment: `RegisterMoment.At(m)` | Belong to it | `"period" <= m` | `"period" >= m` | `"period" <= m` |
+| A boundary: `RegisterMoment.StartOf(m)` | Are left after it | `"period" < m` | `"period" > m` | `"period" < m` |
+
+A `DateTimeOffset` converts to a moment by itself, as in 1C:Enterprise: a date without time is a boundary, the start of that day, and a date with time is a moment.
+
+```csharp
+await session.BalanceAsync<StockMovement>(day, mine);                          // day at 00:00: a boundary, the start of the day
+await session.BalanceAsync<StockMovement>(day.AddHours(12), mine);             // a moment
+await session.BalanceAsync<StockMovement>(RegisterMoment.StartOf(nextDay), mine);
+await session.BalanceAsync<StockMovement>(RegisterMoment.At(midnight), mine);  // midnight as a moment, to include the records of midnight
+```
+
+A date without time is a boundary **in its own offset**. `2026-03-15T00:00:00+03:00` is a boundary; the same instant written as `2026-03-14T21:00:00Z` is a moment, because its clock says nine in the evening. When the days of the application are those of the time zone of the store, build the dates with the offset of that zone, or say `StartOf` in words.
+
+## The time zone of the store
+
+The time zone of the store plays the part of the server time in 1C:Enterprise. Periods are rounded in it, and the intervals of the turnover tables are counted in it. It is the zone of the machine by default; `WithTimeZone` changes it.
+
+```csharp
+var store = new InfobaseStore(options => options
+    .WithConnectionString(connectionString)
+    .WithTimeZone(TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin"))
+    .Register<Price>());
+```
+
+Three things follow from the zone:
+
+- **The interval is counted in the zone.** Half past midnight of 15 March at UTC+5 is still the 14th at UTC+3: for a store at UTC+3, a day register rounds that moment to 14 March.
+- **The period carries the offset of the zone at the start of the interval.** In New York the clocks go forward on 8 March 2026: noon is at UTC-4 and midnight at UTC-5, so the start of that day is 05:00 UTC with the offset of -5.
+- **PostgreSQL needs an IANA id of the zone.** The store takes the `Id` of the zone when it is one, as `Europe/Berlin`; else it converts the Windows id of the zone, as `W. Europe Standard Time`; a fixed zone at zero without summer time is `UTC`. A zone with none of these cannot build a store: `NotSupportedException`.
+
+The zone is not stored with a record. A `DateTimeOffset` goes to PostgreSQL as UTC, and the server compares instants; the zone is only the clock in which intervals are cut.
+
+## The intervals of the turnover tables
+
+`TurnoversAsync` and `BalanceAndTurnoversAsync` cut the period into intervals: `TurnoverPeriodicity.None` for the whole period, `Record` for a row per recorder, or one of the seven intervals of the first table. An interval starts where that table says, in the time zone of the store, and the `period` of a row is that start.
+
+```csharp
+// With a store at UTC+3, a movement at one in the morning of 15 March belongs to the 15th,
+// although in UTC it is still the 14th.
+var rows = await session.TurnoversAsync<StockMovement, StockTurnoverRow>(
+    fifteenth, sixteenth, TurnoverPeriodicity.Day, x => x.Warehouse == warehouse);
+```
+
+The bounds of the period are compared as instants: a record belongs to the period when its period is not before `begin` and is before `end`.

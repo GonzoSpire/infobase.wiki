@@ -1,0 +1,128 @@
+# Record sets
+
+Records are written as a record set: `RegisterSet<T>`, the records of one register written in one call, like a record set of 1C:Enterprise.
+
+```csharp
+await using var session = await store.OpenSessionAsync();
+
+await session.WriteAsync(new RegisterSet<StockMovement>
+{
+    Recorder = receiptDocumentId,
+    Period = receiptDate,
+    Records =
+    {
+        new StockMovement { Movement = MovementType.Income, Warehouse = warehouse, Nomenclature = lens, Quantity = 10m, Amount = 100m },
+        new StockMovement { Movement = MovementType.Income, Warehouse = warehouse, Nomenclature = frame, Quantity = 1m, Amount = 7m },
+    },
+});
+```
+
+| Property | Meaning |
+|---|---|
+| `Records` | The records of the set, written in this order. The line numbers start from 1. |
+| `Recorder` | The recorder that owns the set: a `Guid`. Required for a register subordinate to a recorder, forbidden for an independent one. |
+| `Period` | The period of the set. An accumulation register has one period for all its records and takes it from here; an information register takes the period of every record. |
+| `Filter` | A condition on the fields of the record. Only for an information register with independent write mode: the stored records that match it are deleted before the records of the set are written. |
+
+A filter is not a condition. A condition selects the records a virtual table reads; a filter selects the records a write deletes. The lambda is translated the same way: see [Conditions](Conditions).
+
+## What a write does
+
+`session.WriteAsync(set)` goes through these steps. A disposed session throws `ObjectDisposedException`, and a `T` that is not a register of the store throws `InvalidOperationException`.
+
+**1. The set is prepared, before the database is touched.** The preparation changes the records of the set in place: after the write they hold the periods that were stored, the recorder and the line numbers.
+
+- A register subordinate to a recorder needs `set.Recorder`; without it the write throws `InvalidOperationException`. Every record receives the recorder and `LineNumber` = its index + 1, and a period: an accumulation register takes `set.Period` for all of them, rounded to a second; an information register rounds the period of each record to its own periodicity. `set.Filter` is not looked at.
+- An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. A periodic one rounds the period of every record and rejects two records with one key, the period and the dimensions, with `InvalidOperationException`. A non-periodic one checks nothing.
+
+**2. The statements run in one transaction.** The write runs in the transaction of the session when one is open. Without one, it opens a `ReadCommitted` transaction, commits it, and on a failure rolls it back and throws the original exception.
+
+**3. The statements, in this order:**
+
+- A register subordinate to a recorder: `DELETE ... WHERE "recorder" = @p`, every earlier record of the recorder.
+- An independent register with a `Filter`: `DELETE ... WHERE <filter>`.
+- Records in the set: one `INSERT` with a row per record. An independent register without a `Filter` adds `ON CONFLICT (<key>) DO UPDATE SET <every column that is not a dimension> = EXCLUDED.<column>`, or `DO NOTHING` when there is nothing to update. In every other case the `INSERT` is plain.
+
+A set without records only deletes: the records of its recorder, or those that match its filter.
+
+In the transaction of the session, a failure leaves the transaction to the application: `WriteAsync` neither commits nor rolls back a transaction it did not open.
+
+## Replacing by key
+
+A set of an independent register replaces the stored records with the keys of its records. The key is the period and the dimensions of a periodic register, the dimensions of a register without periodicity. The resources and the requisites of the stored record are overwritten.
+
+```csharp
+var day = new DateTimeOffset(2026, 3, 15, 0, 0, 0, TimeSpan.FromHours(3));
+
+await session.WriteAsync(new RegisterSet<Price> { Records = { new Price { Period = day, Nomenclature = lens, PriceType = retail, Value = 100m } } });
+
+// Another time of the same day is the same key, because the period is rounded to the day.
+await session.WriteAsync(new RegisterSet<Price> { Records = { new Price { Period = day.AddHours(11), Nomenclature = lens, PriceType = retail, Value = 120m } } });
+
+var price = await session.RecordsAsync<Price>(x => x.Nomenclature == lens);
+// One record, with Value 120.
+```
+
+## Replacing the records of a recorder
+
+A set of a register subordinate to a recorder replaces every earlier record of the recorder, whatever their periods were. Writing the set of a recorder again is how a document corrects what it wrote. An empty set clears the recorder.
+
+```csharp
+var first = new RegisterSet<DocumentPrice> { Recorder = receipt };
+first.Records.Add(new DocumentPrice { Period = at, Nomenclature = lens, Value = 5m });
+first.Records.Add(new DocumentPrice { Period = at, Nomenclature = frame, Value = 6m });
+await session.WriteAsync(first);
+
+// The recorder is written again with one record: the earlier two are gone.
+var second = new RegisterSet<DocumentPrice> { Recorder = receipt };
+second.Records.Add(new DocumentPrice { Period = at, Nomenclature = lens, Value = 7m });
+await session.WriteAsync(second);
+
+var records = await session.RecordsAsync<DocumentPrice>(x => x.Recorder == receipt);
+// One record: Value 7, LineNumber 1.
+```
+
+## Deleting with a filter
+
+With a `Filter`, the write first deletes every stored record that matches it, then writes the records of the set as they are.
+
+```csharp
+// Stored: (nomenclature, price type, value) = (lens, retail, 100), (lens, wholesale, 101), (frame, retail, 102).
+var set = new RegisterSet<Price> { Filter = x => x.PriceType == retail };
+set.Records.Add(new Price { Period = day, Nomenclature = frame, PriceType = retail, Value = 120m });
+await session.WriteAsync(set);
+
+// Stored: (lens, wholesale, 101), (frame, retail, 120). The record of lens and retail is deleted by the filter.
+```
+
+A set without records and with a filter only deletes.
+
+## Transactions
+
+A session has one transaction at a time. A write in the transaction of the session becomes part of it: the application commits or rolls it back with everything else.
+
+```csharp
+await session.BeginTransactionAsync();
+await session.WriteAsync(receiptStock);
+await session.WriteAsync(receiptPrices);
+await session.CommitAsync();
+```
+
+| Method | Meaning |
+|---|---|
+| `BeginTransactionAsync(isolationLevel)` | Opens a transaction; `ReadCommitted` by default. A second one on the same session throws `InvalidOperationException`. |
+| `CommitAsync` | Commits the transaction. Without one, `InvalidOperationException`. |
+| `RollbackAsync` | Rolls the transaction back. Without one, nothing happens. |
+
+The application may run its own commands on `session.Connection` and `session.Transaction`. `DisposeAsync` of a session closes its connection; a transaction that is still open rolls back with it.
+
+## Concurrency
+
+Concurrent writes are safe. Two sessions writing the same key of an independent register at the same time leave one record with the value of one of them. Twelve sessions writing their own recorders at the same time all succeed.
+
+## What to watch for
+
+- **A set of a non-periodic independent register is not checked for doubles.** Two records with one key reach the `INSERT`, and PostgreSQL rejects it with a primary key violation. A periodic register throws before the database is touched.
+- **A `Filter` switches the replacement by key off.** A record of the set whose key is the key of a stored record outside the filter is a primary key violation, not a replacement.
+- **A null in a key dimension is left to PostgreSQL.** The column is `NOT NULL`, and nothing checks the record before the write.
+- **The preparation changes the records of the set.** After a write, the records hold rounded periods; for a register with a recorder they hold the recorder and their line numbers.

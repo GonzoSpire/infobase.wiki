@@ -1,0 +1,90 @@
+# Storage
+
+## The schema
+
+Everything the library creates is in the schema `reg`, one table per register. The name of the register is the name of its table.
+
+A table has the standard columns of its kind, then the fields by kind: the dimensions, the resources, the requisites. A column is named after the snake_case form of its property, and every identifier is quoted.
+
+For three of the registers of [Registers](Registers), an independent information register, a register without periodicity and a balance register, `store.Sql.CreateScript()` answers:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS "reg";
+CREATE TABLE IF NOT EXISTS "reg"."prices" (
+    "period" timestamptz NOT NULL,
+    "nomenclature" uuid NOT NULL,
+    "price_type" uuid NOT NULL,
+    "value" numeric,
+    "note" text,
+    CONSTRAINT "pk_prices" PRIMARY KEY ("period", "nomenclature", "price_type")
+);
+CREATE INDEX IF NOT EXISTS "ix_prices_dims" ON "reg"."prices" ("nomenclature", "price_type", "period");
+CREATE TABLE IF NOT EXISTS "reg"."settings" (
+    "key" text NOT NULL,
+    "value" text,
+    CONSTRAINT "pk_settings" PRIMARY KEY ("key")
+);
+CREATE TABLE IF NOT EXISTS "reg"."stock" (
+    "period" timestamptz NOT NULL,
+    "recorder" uuid NOT NULL,
+    "line_number" integer NOT NULL,
+    "movement" smallint NOT NULL,
+    "warehouse" uuid,
+    "nomenclature" uuid,
+    "quantity" numeric,
+    "amount" numeric,
+    CONSTRAINT "pk_stock" PRIMARY KEY ("recorder", "line_number")
+);
+CREATE INDEX IF NOT EXISTS "ix_stock_dims" ON "reg"."stock" ("warehouse", "nomenclature", "period");
+```
+
+## Names
+
+- `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it.
+- The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
+- A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
+
+A name of 56 to 59 characters is accepted, but `ix_<name>_dims` then has more than the 63 bytes PostgreSQL gives an identifier, and the server truncates it.
+
+## Column types
+
+| C# | PostgreSQL |
+|---|---|
+| `Guid` | `uuid` |
+| `string` | `text` |
+| `bool` | `boolean` |
+| `short` | `smallint` |
+| `int` | `integer` |
+| `long` | `bigint` |
+| `float` | `real` |
+| `double` | `double precision` |
+| `decimal` | `numeric`, without precision or scale |
+| `DateTimeOffset`, `DateTime` | `timestamptz` |
+| `DateOnly` | `date` |
+
+A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property.
+
+## NULL
+
+`NOT NULL` stands on the key columns only: the standard columns, and the dimensions of a register with independent write mode. Every other column is nullable, whatever the nullability of its property.
+
+A dimension of a register subordinate to a recorder can hold NULL, because nothing checks the record before the write. The virtual tables group NULL as one value.
+
+## Creating the schema
+
+- `await store.EnsureCreatedAsync()` creates the schema and the tables where they do not exist yet: it runs `CreateScript()` in a transaction.
+- `store.Sql.CreateScript()` answers the script. Give it to the tool that manages the migrations of the application.
+- Everything in the script is `IF NOT EXISTS`: it is safe to run again, and it never alters a table that exists.
+
+There are no migrations. A change of a record class does not change its table: a new field needs an `ALTER TABLE` of the application.
+
+## Values
+
+Every value of the application is a parameter: `@p0`, `@p1` and so on, in the order of their creation. The only literals in the SQL are the constants of the library itself, like `"movement" = 1`.
+
+| A value | Goes to PostgreSQL as |
+|---|---|
+| A `DateTimeOffset` | UTC: the column is a `timestamptz` |
+| A `DateTime` | UTC too: `Unspecified` is read as UTC, `Local` is converted |
+| An enumeration | Its underlying integer |
+| `null` | `DBNull` |
