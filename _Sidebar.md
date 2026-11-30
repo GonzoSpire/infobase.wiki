@@ -14,5 +14,4 @@
 **Elsewhere**
 
 - [README](https://github.com/GonzoSpire/infobase)
-- [NuGet package](https://www.nuget.org/packages/Infobase)
 - [Roadmap](https://github.com/GonzoSpire/infobase#roadmap)
