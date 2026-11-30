@@ -93,6 +93,8 @@ FROM (
 WHERE NOT ("quantity" = 0 AND "amount" = 0)
 ```
 
+When the register keeps totals and the condition is none or is over the dimensions alone, the balance is read from them: the row of the start of the interval of the moment and the movements since that start. Any other condition sums the movements as above. See [Totals](Totals#reading).
+
 ## Turnovers
 
 `TurnoversAsync<T, TRow>(begin, end, periodicity, condition)` works on accumulation registers of both kinds.
@@ -145,7 +147,7 @@ public sealed class StockTurnoverRow
 
 Per resource, a row carries `<column>_balance_begin`, `<column>_income`, `<column>_expense`, `<column>_turnover` (the income minus the expense) and `<column>_balance_end`.
 
-- The balance at the start of an interval is the balance before the period plus the turnovers of the earlier intervals of the period.
+- The balance at the start of an interval is the balance before the period plus the turnovers of the earlier intervals of the period. A register that keeps totals takes the balance before the period from them, when the condition is none or is over the dimensions alone: [Totals](Totals#reading).
 - A combination that had a balance before the period and no movements in it gets the first interval.
 - A row is absent when the balance at the start, the income and the expense of every resource are zero.
 - `TurnoverPeriodicity.Record` is not allowed, one recorder has no interval of its own: `NotSupportedException`.

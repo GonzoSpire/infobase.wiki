@@ -45,6 +45,8 @@ A filter is not a condition. A condition selects the records a virtual table rea
 
 A set without records only deletes: the records of its recorder, or those that match its filter.
 
+A register that keeps totals does more, before and after the movements: it locks the totals table, opens a new interval when one has begun, reads the stored records of the recorder, and corrects the totals by the difference. See [Totals](Totals#writing).
+
 In the transaction of the session, a failure leaves the transaction to the application: `WriteAsync` neither commits nor rolls back a transaction it did not open.
 
 ## Replacing by key
@@ -116,9 +118,11 @@ await session.CommitAsync();
 
 The application may run its own commands on `session.Connection` and `session.Transaction`. `DisposeAsync` of a session closes its connection; a transaction that is still open rolls back with it.
 
+A register that keeps totals is written in `ReadCommitted` alone: in a transaction of the session with another isolation level, `WriteAsync` throws `InvalidOperationException` before the database is touched. See [Totals](Totals#transactions).
+
 ## Concurrency
 
-Concurrent writes are safe. Two sessions writing the same key of an independent register at the same time leave one record with the value of one of them. Twelve sessions writing their own recorders at the same time all succeed.
+Concurrent writes are safe. Two sessions writing the same key of an independent register at the same time leave one record with the value of one of them. Twelve sessions writing their own recorders at the same time all succeed, and so do twelve sessions writing one combination of a register that keeps totals: its totals are exact afterwards.
 
 ## What to watch for
 

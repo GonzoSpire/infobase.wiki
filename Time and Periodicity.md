@@ -55,7 +55,7 @@ A date without time is a boundary **in its own offset**. `2026-03-15T00:00:00+03
 
 ## The time zone of the store
 
-The time zone of the store plays the part of the server time in 1C:Enterprise. Periods are rounded in it, and the intervals of the turnover tables are counted in it. It is the zone of the machine by default; `WithTimeZone` changes it.
+The time zone of the store plays the part of the server time in 1C:Enterprise. Periods are rounded in it, and the intervals of the turnover tables and of the totals are counted in it. It is the zone of the machine by default; `WithTimeZone` changes it.
 
 ```csharp
 var store = new InfobaseStore(options => options
@@ -84,3 +84,14 @@ var rows = await session.TurnoversAsync<StockMovement, StockTurnoverRow>(
 ```
 
 The bounds of the period are compared as instants: a record belongs to the period when its period is not before `begin` and is before `end`.
+
+## The intervals of the totals
+
+A balance register that keeps totals has one row per combination of dimensions and start of an interval, by `TotalsPeriodicity` of its attribute: `Day` to `Year`, with the starts of the first table, counted in the time zone of the store. See [Totals](Totals).
+
+```csharp
+// A receipt at 23:00 on the 31st of March is March on the wall clock of the store,
+// whatever the zone of the server is: the first row of the totals by month is the first of April.
+await session.WriteAsync(receiptAtElevenOnTheThirtyFirst);
+await session.RecalculateTotalsAsync<MonthlyStockMovement>();
+```

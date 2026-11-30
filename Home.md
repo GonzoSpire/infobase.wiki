@@ -15,6 +15,7 @@ Today the library holds the registers. Catalogs and documents are on the [roadma
 | [Virtual tables](Virtual-Tables) | How records are read: the records, the slices, the balances, the turnovers, and the rows they answer |
 | [Time and periodicity](Time-and-Periodicity) | Periods and their rounding, moments and boundaries, the time zone of the store |
 | [Conditions](Conditions) | The typed lambda of a virtual table, and the SQL it becomes |
+| [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
 | [Storage](Storage) | The schema, the tables, the columns and the creation script |
 
 What the library does not have relative to the 1C:Enterprise platform is listed in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
@@ -51,3 +52,6 @@ The README, this wiki and the code use one vocabulary.
 | store, session, model | `InfobaseStore`, one for the application; `InfobaseSession`, one connection; `InfobaseModel`, the registers of the store. |
 | condition | The typed lambda of a virtual table, `Expression<Func<T, bool>>`. It selects the records before they are summed. |
 | filter | The lambda of a record set, `RegisterSet<T>.Filter`. It deletes before the write. A filter is not a condition. |
+| totals | The balance of a balance register at the start of an interval, per combination of dimensions, in the table `<name>_totals`. A write corrects them by its difference. |
+| horizon | The latest start of an interval the totals of a register cover: the start of the interval after the current one. |
+| recalculation | `RecalculateTotalsAsync`: the totals of a register are built again from its movements. |

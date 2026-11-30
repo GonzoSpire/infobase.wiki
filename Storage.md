@@ -2,7 +2,7 @@
 
 ## The schema
 
-Everything the library creates is in the schema `reg`, one table per register. The name of the register is the name of its table.
+Everything the library creates is in the schema `reg`, one table per register, and one more for the totals of a register that keeps them. The name of the register is the name of its table.
 
 A table has the standard columns of its kind, then the fields by kind: the dimensions, the resources, the requisites. A column is named after the snake_case form of its property, and every identifier is quoted.
 
@@ -38,13 +38,33 @@ CREATE TABLE IF NOT EXISTS "reg"."stock" (
 CREATE INDEX IF NOT EXISTS "ix_stock_dims" ON "reg"."stock" ("warehouse", "nomenclature", "period");
 ```
 
+## Totals tables
+
+A balance register with `TotalsPeriodicity` gets a second table, named after the first with `_totals`, and an index on the period of its own table. For `monthly_stock` of [Totals](Totals):
+
+```sql
+CREATE TABLE IF NOT EXISTS "reg"."monthly_stock_totals" (
+    "period" timestamptz NOT NULL,
+    "warehouse" uuid NOT NULL,
+    "nomenclature" uuid NOT NULL,
+    "quantity" numeric NOT NULL,
+    "amount" numeric NOT NULL,
+    CONSTRAINT "pk_monthly_stock_totals" PRIMARY KEY ("period", "warehouse", "nomenclature")
+);
+CREATE INDEX IF NOT EXISTS "ix_monthly_stock_period" ON "reg"."monthly_stock" ("period");
+```
+
+- A row is the balance of one combination of dimensions at the start of one interval. `period` is that start.
+- Every column is `NOT NULL`, the dimensions and the resources included: a combination with a NULL dimension has no row, and a balance is never NULL.
+- The index on the period serves the movements of one interval, which every balance from the totals reads.
+
 ## Names
 
 - `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it.
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
 
-A name of 56 to 59 characters is accepted, but `ix_<name>_dims` then has more than the 63 bytes PostgreSQL gives an identifier, and the server truncates it.
+A name of 56 to 59 characters is accepted, but `ix_<name>_dims` then has more than the 63 bytes PostgreSQL gives an identifier, and the server truncates it. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
 
 ## Column types
 
@@ -68,7 +88,7 @@ A nullable property has the same type as its property. `SqlType` on the field at
 
 `NOT NULL` stands on the key columns only: the standard columns, and the dimensions of a register with independent write mode. Every other column is nullable, whatever the nullability of its property.
 
-A dimension of a register subordinate to a recorder can hold NULL, because nothing checks the record before the write. The virtual tables group NULL as one value.
+A dimension of a register subordinate to a recorder can hold NULL, because nothing checks the record before the write. The virtual tables group NULL as one value. The totals table is the exception: a register that keeps totals refuses a dimension of a nullable type, and a write refuses a record with a null in a dimension, before the database is touched.
 
 ## Creating the schema
 

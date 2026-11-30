@@ -10,6 +10,13 @@ var turnover = await session.TurnoversAsync<StockMovement, StockTurnoverRow>(beg
 
 The condition goes into the `WHERE` of the scan of the table. It selects the records **before** they are aggregated, like the Condition parameter of a virtual table in 1C:Enterprise. There is no condition over the computed columns of a virtual table: `x.QuantityIncome > 0` is not possible, see [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c).
 
+A condition over the dimensions alone selects whole combinations of dimensions, whatever it compares them with. A register that keeps totals answers such a condition, and no condition at all, from the totals; a condition over anything else, a resource or a standard property, sums the movements: see [Totals](Totals#reading).
+
+```csharp
+var mine = await session.BalanceAsync<MonthlyStockMovement>(march1, x => x.Warehouse == warehouse);   // read from the totals
+var incomes = await session.BalanceAsync<MonthlyStockMovement>(march1, x => x.Movement == MovementType.Income);   // the movements are summed
+```
+
 The values of the application are read when the statement is built. The same lambda with another value in its variable gives another statement.
 
 ## What a condition may contain

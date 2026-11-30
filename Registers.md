@@ -14,12 +14,13 @@ There are two kinds, and each comes in two forms:
 | Resources and requisites | any | any | at least one resource; no requisite | at least one resource |
 | Writing a set | replaces the records with the same key; deletes those matching `Filter` first | replaces every record of the recorder | replaces every record of the recorder | replaces every record of the recorder |
 | Virtual tables | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `Balance`, `Turnovers`, `BalanceAndTurnovers` | `Records`, `Turnovers` |
+| Totals | none | none | optional: `TotalsPeriodicity` of the attribute | none |
 
 An information register keeps a value per combination of dimensions: a price, a setting, a course. An accumulation register keeps movements written by recorders and sums them. A balance register leaves a balance, because every movement is an income or an expense; a turnover register only adds up.
 
 An information register subordinate to a recorder can have no periodicity, and it has none unless `Periodicity` is set. It then has no `period` column: `RecordsAsync` works, and a slice throws, as for any register without periodicity.
 
-A periodic register with dimensions gets an index on the dimensions and the period. An independent register needs a key, so it has a periodicity or at least one dimension.
+A periodic register with dimensions gets an index on the dimensions and the period. An independent register needs a key, so it has a periodicity or at least one dimension. A balance register that keeps totals gets a second table and an index on its period: [Totals](Totals).
 
 ## Declaring a register
 
@@ -105,6 +106,9 @@ The class:
 | An accumulation register has at least one `[Resource]`. | "at least one [Resource]" |
 | A balance register has no `[Requisite]`: only a turnover register stores requisites. | "only a turnover register stores requisites" |
 | An independent register has a periodicity or a dimension, so its records have a key. | "have no key" |
+| A register that keeps totals is a balance register. | "only a balance register keeps totals" |
+| The intervals of the totals are a day at the shortest: `TotalsPeriodicity` is not `Second`. | "cannot be kept by Second" |
+| A register that keeps totals has a name of at most 50 characters: it names a second table and its indexes. | "has more than 50 characters" |
 
 A field:
 
@@ -114,6 +118,8 @@ A field:
 | Its column is not `period`, `recorder`, `line_number` or `movement`: every register table uses them for its own columns. | "which every register table uses" |
 | No other field of the class has the same column. | "more than one field with the column" |
 | Its type is one of the supported ones. | `NotSupportedException`: "is not supported for a field of a register" |
+| A dimension of a register that keeps totals is not of a nullable type: the totals are kept per combination of dimensions. | "nullable dimension" |
+| A resource of a register that keeps totals adds up: it is a `short`, an `int`, a `long`, a `float`, a `double` or a `decimal`. | "needs numeric resources" |
 
 The model of the store:
 
@@ -122,6 +128,7 @@ The model of the store:
 | A record class is registered once. `Register<Price>()` together with a `RegisterFrom` that finds `Price` is twice. | "is registered more than once" |
 | A name is used by one record class only. | "is used by more than one record class" |
 | Exactly one of a connection string and a data source is set. This check comes before any register is inspected. | "exactly one of a connection string or a data source" |
+| The totals table of a register, `<name>_totals`, is not the name of another register. | "is the name of the register" |
 
 At run time, an operation that does not fit the register is refused with `InvalidOperationException`:
 
@@ -131,6 +138,9 @@ At run time, an operation that does not fit the register is refused with `Invali
 | An operation of another kind: a slice of an accumulation register, turnovers of an information register. | "is a register of kind" |
 | A slice of a register without periodicity. | "has no periodicity" |
 | `Balance` or `BalanceAndTurnovers` of a turnover register. | "has no balances" |
+| `RecalculateTotalsAsync` of a register without totals. | "keeps no totals" |
+| A write of a register that keeps totals in a transaction of another isolation level than `ReadCommitted`. Nothing reaches the database. | "isolation level ReadCommitted" |
+| A write of a record with a null in a dimension of a register that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
 
 ## Registering
 
@@ -173,10 +183,11 @@ foreach (var definition in store.Model.Registers)
 | `Kind` | `RegisterKind.Information` or `RegisterKind.Accumulation`. |
 | `AccumulationKind` | `AccumulationRegisterKind.Balance` or `Turnover`; null for an information register. |
 | `Periodicity`, `WriteMode` | The periodicity and the write mode. |
+| `TotalsPeriodicity`, `HasTotals` | The periodicity of the intervals of the totals, or null when the register keeps none; whether it keeps them. |
 | `IsPeriodic`, `HasRecorder`, `HasMovement` | Whether the table has the column `period`, the columns `recorder` and `line_number`, the column `movement`. |
 | `Dimensions`, `Resources`, `Requisites`, `Fields` | The fields by kind; `Fields` is all of them. |
 | `KeyColumns` | The columns of the primary key. |
-| `QuotedTableName` | The table quoted for SQL, for example `"reg"."prices"`. |
+| `QuotedTableName`, `QuotedTotalsTableName` | The table quoted for SQL, for example `"reg"."prices"`; the totals table of a register that keeps them. |
 
 A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `SqlType`, the `IsNullable` and the `ClrType`.
 
