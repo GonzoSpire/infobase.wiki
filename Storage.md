@@ -64,7 +64,7 @@ CREATE INDEX IF NOT EXISTS "ix_monthly_stock_period" ON "reg"."monthly_stock" ("
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
 
-A name of 56 to 59 characters is accepted, but `ix_<name>_dims` then has more than the 63 bytes PostgreSQL gives an identifier, and the server truncates it. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
+PostgreSQL gives an identifier 63 bytes, and every name the library derives from the name of a register has to fit in them. The table and `pk_<name>` fit any allowed name. The index `ix_<name>_dims` fits a name of 55 characters: a periodic register with dimensions should keep its name that short. A name of 56 to 59 characters is accepted too, and the server then cuts the suffix off the name of the index, with a notice: the index is called `ix_<name>_dim`, `_di`, `_d` or `ix_<name>_`. The name of the register always fits inside, so the index keeps a name of its own. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
 
 ## Column types
 
@@ -88,7 +88,9 @@ A nullable property has the same type as its property. `SqlType` on the field at
 
 `NOT NULL` stands on the key columns only: the standard columns, and the dimensions of a register with independent write mode. Every other column is nullable, whatever the nullability of its property.
 
-A dimension of a register subordinate to a recorder can hold NULL, because nothing checks the record before the write. The virtual tables group NULL as one value. The totals table is the exception: a register that keeps totals refuses a dimension of a nullable type, and a write refuses a record with a null in a dimension, before the database is touched.
+A dimension of a register subordinate to a recorder that keeps no totals can hold NULL: a write does not check the record, and the virtual tables group NULL as one value.
+
+A write refuses a record with a null in a dimension before the database is touched, in two cases: a register with independent write mode, whose dimensions are key columns; and a register that keeps totals, where a combination with a NULL dimension has no row. Such a register refuses a dimension of a nullable type outright.
 
 ## Creating the schema
 

@@ -33,7 +33,7 @@ A filter is not a condition. A condition selects the records a virtual table rea
 **1. The set is prepared, before the database is touched.** The preparation changes the records of the set in place: after the write they hold the periods that were stored, the recorder and the line numbers.
 
 - A register subordinate to a recorder needs `set.Recorder`; without it the write throws `InvalidOperationException`. Every record receives the recorder and `LineNumber` = its index + 1, and a period: an accumulation register takes `set.Period` for all of them, rounded to a second; an information register rounds the period of each record to its own periodicity. `set.Filter` is not looked at.
-- An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. A periodic one rounds the period of every record and rejects two records with one key, the period and the dimensions, with `InvalidOperationException`. A non-periodic one checks nothing.
+- An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. Its dimensions are the key of its records, so a record with a null in a dimension is rejected with `InvalidOperationException`, and so are two records with one key: the period and the dimensions of a periodic register, the dimensions alone of one without periodicity. A periodic one rounds the period of every record.
 
 **2. The statements run in one transaction.** The write runs in the transaction of the session when one is open. Without one, it opens a `ReadCommitted` transaction, commits it, and on a failure rolls it back and throws the original exception.
 
@@ -126,7 +126,5 @@ Concurrent writes are safe. Two sessions writing the same key of an independent 
 
 ## What to watch for
 
-- **A set of a non-periodic independent register is not checked for doubles.** Two records with one key reach the `INSERT`, and PostgreSQL rejects it with a primary key violation. A periodic register throws before the database is touched.
 - **A `Filter` switches the replacement by key off.** A record of the set whose key is the key of a stored record outside the filter is a primary key violation, not a replacement.
-- **A null in a key dimension is left to PostgreSQL.** The column is `NOT NULL`, and nothing checks the record before the write.
 - **The preparation changes the records of the set.** After a write, the records hold rounded periods; for a register with a recorder they hold the recorder and their line numbers.

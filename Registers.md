@@ -60,7 +60,7 @@ public sealed class Sale : AccumulationRecord
 }
 ```
 
-The name of a register names its table and its constraints: a lowercase letter, then lowercase letters, digits or underscores, up to 59 characters.
+The name of a register names its table and its constraints: a lowercase letter, then lowercase letters, digits or underscores, up to 59 characters. A periodic register with dimensions names its index `ix_<name>_dims` too: keep such a name to 55 characters, as PostgreSQL gives an identifier 63 bytes ([Storage](Storage#names)). A register that keeps totals has a limit of 50 characters, in [the rules](#the-rules).
 
 ### The standard properties
 
@@ -140,7 +140,8 @@ At run time, an operation that does not fit the register is refused with `Invali
 | `Balance` or `BalanceAndTurnovers` of a turnover register. | "has no balances" |
 | `RecalculateTotalsAsync` of a register without totals. | "keeps no totals" |
 | A write of a register that keeps totals in a transaction of another isolation level than `ReadCommitted`. Nothing reaches the database. | "isolation level ReadCommitted" |
-| A write of a record with a null in a dimension of a register that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
+| A set of an independent register with two records of one key. Nothing reaches the database. | "more than one record with the" |
+| A write of a record with a null in a dimension of a register with independent write mode, or of one that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
 
 ## Registering
 
