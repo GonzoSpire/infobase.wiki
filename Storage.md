@@ -2,7 +2,7 @@
 
 ## The schema
 
-Everything the library creates is in the schema `reg`, one table per register, and one more for the totals of a register that keeps them. The name of the register is the name of its table.
+Everything the library creates is in the schema `reg`, one table per register, and one more for the totals of a register that keeps them; and in the schema `cat`, one table per catalog. The name of the register or the catalog is the name of its table.
 
 A table has the standard columns of its kind, then the fields by kind: the dimensions, the resources, the requisites. A column is named after the snake_case form of its property, and every identifier is quoted.
 
@@ -58,10 +58,56 @@ CREATE INDEX IF NOT EXISTS "ix_monthly_stock_period" ON "reg"."monthly_stock" ("
 - Every column is `NOT NULL`, the dimensions and the resources included: a combination with a NULL dimension has no row, and a balance is never NULL.
 - The index on the period serves the movements of one interval, which every balance from the totals reads.
 
+## Catalog tables
+
+The catalogs are in the schema `cat`, one table per catalog, with the standard columns the catalog has, then the requisites. For `nomenclature`, `units` and `countries` of [Catalogs](Catalogs), `store.Sql.CreateScript()` answers, after the registers:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS "cat";
+CREATE TABLE IF NOT EXISTS "cat"."nomenclature" (
+    "id" uuid NOT NULL,
+    "code" varchar(11),
+    "description" varchar(150),
+    "parent" uuid,
+    "is_group" boolean NOT NULL,
+    "deletion_mark" boolean NOT NULL,
+    "article" text,
+    "default_unit" uuid,
+    "service" boolean,
+    CONSTRAINT "pk_nomenclature" PRIMARY KEY ("id")
+);
+CREATE INDEX IF NOT EXISTS "ix_nomenclature_parent" ON "cat"."nomenclature" ("parent");
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT;
+CREATE TABLE IF NOT EXISTS "cat"."units" (
+    "id" uuid NOT NULL,
+    "code" varchar(5),
+    "description" varchar(150),
+    "owner" uuid,
+    "deletion_mark" boolean NOT NULL,
+    "factor" numeric,
+    CONSTRAINT "pk_units" PRIMARY KEY ("id")
+);
+CREATE INDEX IF NOT EXISTS "ix_units_owner" ON "cat"."units" ("owner");
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_units_code" ON "cat"."units" ("owner", "code") NULLS NOT DISTINCT;
+CREATE TABLE IF NOT EXISTS "cat"."countries" (
+    "id" uuid NOT NULL,
+    "description" varchar(150),
+    "deletion_mark" boolean NOT NULL,
+    CONSTRAINT "pk_countries" PRIMARY KEY ("id")
+);
+```
+
+- `code` and `description` are a `varchar` of the length the catalog names in `CodeLength` and `DescriptionLength`; the column is absent when the length is zero.
+- `parent` stands on a hierarchical catalog, `is_group` on one with the hierarchy of groups and elements, `owner` on an owned one.
+- A hierarchical catalog gets `ix_<name>_parent` on `parent`, an owned one `ix_<name>_owner` on `owner`.
+- A catalog with a code and a series gets the unique index `ux_<name>_code`: on `code` alone, on `(owner, code)` or on `(parent, code)`, always with `NULLS NOT DISTINCT`. A NULL is no value to a unique index unless told so, and the elements of the root of a hierarchy have no parent and share one series.
+- There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements.
+
 ## Names
 
 - `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it.
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
+- The name of a catalog matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ix_<name>_parent` fits in the 63 bytes PostgreSQL gives an identifier. A longer one is refused when the store is built.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
 
 PostgreSQL gives an identifier 63 bytes, and every name the library derives from the name of a register has to fit in them. The table and `pk_<name>` fit any allowed name. The index `ix_<name>_dims` fits a name of 55 characters: a periodic register with dimensions should keep its name that short. A name of 56 to 59 characters is accepted too, and the server then cuts the suffix off the name of the index, with a notice: the index is called `ix_<name>_dim`, `_di`, `_d` or `ix_<name>_`. The name of the register always fits inside, so the index keeps a name of its own. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
@@ -92,10 +138,12 @@ A dimension of a register subordinate to a recorder that keeps no totals can hol
 
 A write refuses a record with a null in a dimension before the database is touched, in two cases: a register with independent write mode, whose dimensions are key columns; and a register that keeps totals, where a combination with a NULL dimension has no row. Such a register refuses a dimension of a nullable type outright.
 
+In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code, a missing parent and a missing owner: in its own statements, before anything is written.
+
 ## Creating the schema
 
-- `await store.EnsureCreatedAsync()` creates the schema and the tables where they do not exist yet: it runs `CreateScript()` in a transaction.
-- `store.Sql.CreateScript()` answers the script. Give it to the tool that manages the migrations of the application.
+- `await store.EnsureCreatedAsync()` creates the schemas and the tables where they do not exist yet: it runs `CreateScript()` in a transaction.
+- `store.Sql.CreateScript()` answers the script: the part of the registers always, the part of the catalogs when the model has one. Give it to the tool that manages the migrations of the application.
 - Everything in the script is `IF NOT EXISTS`: it is safe to run again, and it never alters a table that exists.
 
 There are no migrations. A change of a record class does not change its table: a new field needs an `ALTER TABLE` of the application.

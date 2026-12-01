@@ -165,7 +165,7 @@ The store does not connect when it is built: the connection string is first used
 
 ## Reading the model
 
-`store.Model` is the model of the store: the registers, by record class. Its types are in `Infobase.Metadata`; a `RegisterDefinition` and its `RegisterField` are in `Infobase.Registers`.
+`store.Model` is the model of the store: the registers, by record class, and the catalogs, by element class. Its types are in `Infobase.Metadata`; a `RegisterDefinition` and its `RegisterField` are in `Infobase.Registers`, a `CatalogDefinition` and its `CatalogField` in `Infobase.Catalogs`.
 
 ```csharp
 var register = store.Model.Get<StockMovement>();   // throws when the class is not a register of the store

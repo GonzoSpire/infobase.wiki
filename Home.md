@@ -4,7 +4,7 @@ Infobase is the kernel of a business application on .NET and PostgreSQL, with th
 
 This wiki is the reference: what every object is, what every method answers and which rules it follows. The [README](https://github.com/GonzoSpire/infobase) is the overview, with the installation and the quick start.
 
-Today the library holds the registers. Catalogs and documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
+Today the library holds the registers and the catalogs. Documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
 
 ## The pages
 
@@ -16,16 +16,18 @@ Today the library holds the registers. Catalogs and documents are on the [roadma
 | [Time and periodicity](Time-and-Periodicity) | Periods and their rounding, moments and boundaries, the time zone of the store |
 | [Conditions](Conditions) | The typed lambdas of a virtual table: the condition, the having and the grouping, and the SQL they become |
 | [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
-| [Storage](Storage) | The schema, the tables, the columns and the creation script |
+| [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes and their series, how elements are written, marked, deleted and read |
+| [Storage](Storage) | The schemas, the tables, the columns and the creation script |
 
 What the library does not have relative to the 1C:Enterprise platform is listed in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
 
 ## Namespaces
 
-The store, the session and the SQL statement are in `Infobase`. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. The model of the store is in `Infobase.Metadata`.
+The store, the session and the SQL statement are in `Infobase`, and so is `[Requisite]`, which a record and an element share. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. Everything that belongs to the catalogs is in `Infobase.Catalogs`: the attribute, the base class of an element, the hierarchies, the code series and the description of a catalog. The model of the store is in `Infobase.Metadata`.
 
 ```csharp
 using Infobase;
+using Infobase.Catalogs;
 using Infobase.Registers;
 ```
 
@@ -37,11 +39,20 @@ The README, this wiki and the code use one vocabulary.
 |---|---|
 | register | One table in the schema `reg` that stores the records of one record class. An information register, or an accumulation register: a balance register or a turnover register. |
 | record | An object of the record class: a class marked with `[InformationRegister]` or `[AccumulationRegister]`. |
+| catalog | One table in the schema `cat` that stores the elements of one element class: a class marked with `[Catalog]`. |
+| element | An object of the element class, with its standard attributes and its requisites. A group is an element with `IsGroup` = true. |
+| group | An element that other elements and groups can stand under. Only a catalog with the hierarchy `GroupsAndElements` has them, and there only a group can be a parent. |
+| parent | The `Parent` of an element: a group in a hierarchy of groups and elements, an element in a hierarchy of elements. Null at the root. |
+| owner | The catalog whose elements own the elements of another catalog: the `Owner` of its attribute. Every element and group of an owned catalog has an owner. |
+| owned catalog | A catalog with an owner. It has one. |
+| code, description | `Code` and `Description` of an element: a string of at most `CodeLength` and `DescriptionLength` characters. A catalog has no code when the length is zero, and no description likewise. |
+| code series | The scope in which the codes of a catalog are unique: the whole catalog, the owner or the parent. `None`: they are not checked. |
+| deletion mark | `DeletionMark` of an element, set and cleared by `SetDeletionMarkAsync`, which reaches everything under an element and the elements of the catalogs owned by it and by everything under it. A marked element is read like any other. |
 | record set | `RegisterSet<T>`: the records of one register written in one call, like a record set of 1C:Enterprise. |
 | recorder | The `Guid` that owns the records of a register subordinate to it: the document that wrote them. |
 | dimension | A part of the key of a record. The virtual tables group by all the dimensions, or by those of a grouping. |
 | resource | The value that balances and turnovers are calculated for. |
-| requisite | Data of a record that takes no part in calculations: an attribute, in the English interface of 1C. |
+| requisite | Data of a record or of an element that takes no part in calculations: an attribute, in the English interface of 1C. |
 | period | `Period` of a record: a `DateTimeOffset`, rounded down to the periodicity of its register when the record is written. |
 | moment, boundary | The point of time a slice or a balance is built on. `At`: the records with that period are included. `StartOf`: the records with that period are left after it. |
 | movement | The income or the expense of a record of a balance register. |
@@ -49,7 +60,7 @@ The README, this wiki and the code use one vocabulary.
 | slice | The last or the first record of a combination of dimensions. |
 | virtual table | A query of the library that aggregates records: a slice, the balances, the turnovers. |
 | infobase | The data of one application together with the description of its objects, as 1C:Enterprise calls it. |
-| store, session, model | `InfobaseStore`, one for the application; `InfobaseSession`, one connection; `InfobaseModel`, the registers of the store. |
+| store, session, model | `InfobaseStore`, one for the application; `InfobaseSession`, one connection; `InfobaseModel`, the registers and the catalogs of the store. |
 | condition | The typed lambda of a virtual table, `Expression<Func<T, bool>>`. It selects the records before they are summed. |
 | grouping | The lambda that names the dimensions a virtual table groups by, `Expression<Func<T, object?>>`: a dimension, or an object of dimensions. Without one, all the dimensions. |
 | having | The typed lambda over the columns a virtual table answers. It selects the rows after they are summed. A having is not a condition. |

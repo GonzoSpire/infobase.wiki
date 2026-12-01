@@ -126,3 +126,18 @@ A `grouping` names the dimensions the rows are grouped by. It is a lambda over t
 - A `grouping` that is anything but a dimension or an object of dimensions: a comparison, a method, a member of an object that is not a dimension of the record.
 - A `grouping` over a property that is not a dimension: `'Quantity' is not a dimension of the register 'stock': a virtual table is grouped by dimensions alone.`
 - A `grouping` that names a dimension twice.
+
+## A condition of a catalog
+
+`SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too.
+
+```csharp
+var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);
+var unmarked = await session.SelectAsync<Partner>(x => ids.Contains(x.Id) && !x.DeletionMark);
+```
+
+- `Id` is `id`, `Code` is `code` when the catalog has a code, `Description` is `description` when it has one, `Parent` is `parent` when it is hierarchical, `IsGroup` is `is_group` with the hierarchy of groups and elements, `Owner` is `owner` when it is owned, and `DeletionMark` is `deletion_mark`. A requisite is its column, under the name `ColumnName` gives it.
+- A property the catalog does not store is `NotSupportedException`: `'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition.`
+- The messages speak of the element and the catalog, where those of a register speak of the record: `The element itself is not a condition: compare its fields, like x => x.Description == name.`
+
+The rest of the catalogs is on [Catalogs](Catalogs).

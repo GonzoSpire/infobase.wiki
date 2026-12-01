@@ -1,0 +1,260 @@
+# Catalogs
+
+A catalog is one table in the schema `cat` that stores the elements of one element class. The class is declared with attributes, as a record class is, and they say how the catalog is built: whether it is hierarchical, who owns it, and what its code and description are.
+
+An element class is marked with `[Catalog]` and inherits `CatalogElement`. Its requisites are marked with `[Requisite]`, the attribute a record and an element share. The attributes, the base class and the enumeration live in the namespace `Infobase.Catalogs`; `[Requisite]` lives in `Infobase`.
+
+```csharp
+using Infobase;
+using Infobase.Catalogs;
+
+// Goods in groups and elements, with a code of 11 characters.
+[Catalog("nomenclature", Hierarchy = CatalogHierarchy.GroupsAndElements, CodeLength = 11)]
+public sealed class Nomenclature : CatalogElement
+{
+    [Requisite] public string? Article { get; set; }
+    [Requisite] public Guid DefaultUnit { get; set; }
+    [Requisite] public bool Service { get; set; }
+}
+
+// Units of goods: owned by the nomenclature, with a code of 5 characters unique within the owner.
+[Catalog("units", Owner = typeof(Nomenclature), CodeLength = 5, CodeSeries = CodeSeries.WithinOwner)]
+public sealed class Unit : CatalogElement
+{
+    [Requisite] public decimal Factor { get; set; }
+}
+
+// Jobs in a hierarchy of elements: an element can be the parent of another, and a code is unique within the parent.
+[Catalog("jobs", Hierarchy = CatalogHierarchy.Elements, CodeLength = 8, CodeSeries = CodeSeries.WithinParent)]
+public sealed class Job : CatalogElement
+{
+    [Requisite] public DateOnly? Due { get; set; }
+}
+
+// Countries: a flat catalog with a description alone.
+[Catalog("countries")]
+public sealed class Country : CatalogElement
+{
+}
+
+// Partners: a flat catalog with a code and a requisite stored under a name of its own.
+[Catalog("partners", CodeLength = 9)]
+public sealed class Partner : CatalogElement
+{
+    [Requisite(ColumnName = "manager_id")] public Guid Lead { get; set; }
+}
+```
+
+The store is built with `Catalog<T>()`, `Catalog(Type)` or `CatalogFrom(Assembly)`, next to `Register<T>()`:
+
+```csharp
+await using var store = new InfobaseStore(options => options
+    .WithConnectionString(connectionString)
+    .Register<Price>()
+    .Catalog<Nomenclature>()
+    .Catalog<Unit>());
+```
+
+## The settings of a catalog
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `Hierarchy` | `None`: every element is at the root. `GroupsAndElements`: only a group can be a parent, and `IsGroup` says which one an element is. `Elements`: an element can be the parent of another, and there are no groups. | `None` |
+| `Owner` | The element class of the catalog that owns this one. Every element and group of an owned catalog has an owner. | none: the catalog is not owned |
+| `CodeLength` | Maximum length of the code. Zero: the catalog has no code. | 0 |
+| `DescriptionLength` | Maximum length of the description. Zero: no description. | 150 |
+| `CodeSeries` | Where codes are unique: `WholeCatalog`, `WithinOwner`, `WithinParent`, or `None` to turn the check off. | `WholeCatalog` |
+
+A catalog without a code has the series `None`: there is nothing to be unique.
+
+## The standard attributes
+
+Every element has them, and which a catalog stores follows from its settings. A standard attribute the catalog does not store is left out of a write, as `Period` of a record of a register without periodicity: it is reset on the object before the statement.
+
+| Property | Column | Stored when |
+|---|---|---|
+| `Id` | `id` | always: the primary key |
+| `Code` | `code`, `varchar(CodeLength)` | `CodeLength` is not zero |
+| `Description` | `description`, `varchar(DescriptionLength)` | `DescriptionLength` is not zero |
+| `Parent` | `parent` | the catalog is hierarchical |
+| `IsGroup` | `is_group` | `Hierarchy` is `GroupsAndElements` |
+| `Owner` | `owner` | the catalog has an owner |
+| `DeletionMark` | `deletion_mark` | always |
+
+Then come the requisites, each in the order of its declaration, as a column of the snake_case form of its property, or of `ColumnName`.
+
+## Rules of an element class
+
+- It has `[Catalog]` and inherits `CatalogElement`. A class with `[Catalog]` and a register attribute is neither: a class is one of them.
+- It is a non-abstract class with a public parameterless constructor.
+- Its name matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters. It names the table `cat.<name>`, its constraint `pk_<name>` and its indexes `ix_<name>_parent`, `ix_<name>_owner` and `ux_<name>_code`, and PostgreSQL cuts an identifier at 63 bytes.
+- A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of a field of a record.
+- The owner named by `Owner` is a catalog of the store. A catalog is not owned in a circle.
+- A catalog and a register may share a name: they live in two schemas. Two catalogs may not.
+
+### Checks at the build of the store
+
+Rejected with `InvalidOperationException` unless said otherwise. The fragments in quotes are what the tests assert.
+
+The class:
+
+- has no `[Catalog]`: "has no [Catalog]". Has `[Catalog]` and a register attribute: "has both".
+- is not a non-abstract class with a public parameterless constructor: "public parameterless constructor".
+- does not inherit `CatalogElement`: "must inherit CatalogElement".
+- has a name outside the pattern: "must start with a lowercase letter".
+- has a negative `CodeLength` or `DescriptionLength`: "has a negative length".
+- has the series `WithinOwner` or `WithinParent` and no code: "and no code".
+- has the series `WithinOwner` and no owner: "WithinOwner and no owner".
+- has the series `WithinParent` and no hierarchy: "WithinParent and no hierarchy".
+
+A requisite:
+
+- is not a public property with a public getter and setter: "public getter and setter".
+- maps to `id`, `code`, `description`, `parent`, `is_group`, `owner` or `deletion_mark`: "which every catalog table uses for its own columns".
+- repeats the column of another: "more than one field with the column".
+- is marked `[Dimension]` or `[Resource]`: `NotSupportedException`, "a field of an element is a requisite".
+- carries two field attributes: "is marked with 2 field attributes: a property is one field".
+- has a type outside the supported ones: `NotSupportedException`.
+
+The model:
+
+- the same element class twice: "is registered more than once". The same name twice: "is used by more than one element class".
+- an owner that is not a catalog of the store: "is not a catalog of this store".
+- an owner that is owned in a circle: "in a circle".
+
+## Writing an element
+
+An element is written one at a time, in the transaction of the session or in one of its own.
+
+```csharp
+var lenses = new Nomenclature { Code = "00000000001", Description = "Lenses", IsGroup = true };
+await session.InsertAsync(lenses);
+// lenses.Id was empty: a new one is set on the object before the statement
+var lens = new Nomenclature { Code = "00000000002", Description = "Lens 50mm", Parent = lenses.Id, Service = true };
+await session.InsertAsync(lens);
+
+lens.Description = "Lens 50mm f/1.8";
+await session.UpdateAsync(lens);
+
+await session.SetDeletionMarkAsync<Nomenclature>(lenses.Id);
+await session.SetDeletionMarkAsync<Nomenclature>(lenses.Id, mark: false);
+
+await session.DeleteAsync<Nomenclature>(lens.Id);
+```
+
+- `InsertAsync` inserts an element. An element without an id gets one before the statement, and it is set on the object, so the application can refer to it right away. An element is never inserted marked: `DeletionMark` is set to false.
+- `UpdateAsync` writes a stored element: its code, its description, its parent, its owner and its requisites. Its kind and its deletion mark stay. An element that is not stored is refused, and so is one without an id.
+- `DeleteAsync` deletes an element, or a group with nothing under it.
+- `SetDeletionMarkAsync` sets or clears the mark.
+
+### What is refused before the database is touched
+
+`InvalidOperationException`, and nothing reaches the database:
+
+- a catalog with a code and an element whose code is empty or longer than `CodeLength`: "the code of the element '…' is empty", "has at most 11".
+- a description longer than `DescriptionLength`: "has at most 150".
+- an element of an owned catalog without an owner: "has none".
+- an element that is its own parent: "cannot be its own parent".
+- an update of an element without an id: "has no id".
+
+### What the statement itself checks
+
+The library checks the parent and the owner inside the statement: when one of them fails, nothing is written, and the database is then asked which one did. No foreign key stands on the tables.
+
+- The parent exists: "is not an element of the catalog 'nomenclature'".
+- In a hierarchy of groups and elements, the parent is a group: "is not a group of the catalog 'nomenclature': only a group can be a parent there".
+- The parent is neither the element itself nor below it: "is the element itself or below it in the catalog 'jobs': an element cannot be its own ancestor".
+- The owner exists: "is not an element of the catalog 'nomenclature'".
+- On an update, the element is stored: "is not stored in the catalog 'countries'"; and its kind does not change: "the kind of a stored element cannot change".
+
+An insert under a group of `nomenclature` is one statement:
+
+```sql
+WITH RECURSIVE "above" AS (
+    SELECT "id", "parent" FROM "cat"."nomenclature" WHERE "id" = @p3
+    UNION ALL
+    SELECT "element"."id", "element"."parent" FROM "cat"."nomenclature" "element"
+        JOIN "above" ON "element"."id" = "above"."parent"
+) CYCLE "id" SET "visited" TO true DEFAULT false USING "trail"
+INSERT INTO "cat"."nomenclature" ("id", "code", "description", "parent", "is_group", "deletion_mark", "article", "default_unit", "service")
+SELECT @p0, @p1, @p2, @p3, @p4, false, @p5, @p6, @p7
+WHERE EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = @p3 AND "is_group")
+  AND NOT EXISTS (SELECT 1 FROM "above" WHERE "id" = @p0)
+```
+
+An element at the root of a catalog without an owner, and an update of an element of a flat catalog, are a plain `INSERT` or `UPDATE` with nothing to check.
+
+### Uniqueness
+
+The primary key and the index of the code series are what makes a code unique. A violation reaches the application as an `InvalidOperationException` from the methods of the session; the statements alone answer the exception of PostgreSQL.
+
+- the id of a stored element: "'…' is already stored in the catalog 'countries': insert a new element, or update the stored one".
+- a code: "The code '00000000002' of the element '…' is not unique in the catalog 'nomenclature'", "among the elements of the owner '…' in the catalog 'units'", or "among the elements of the root of the catalog 'jobs'".
+
+### The deletion mark
+
+`SetDeletionMarkAsync` marks an element, everything under it in a hierarchy, and the elements of the catalogs owned by the element and by everything under it, of those they own, and so on, as in 1C:Enterprise: a marked group takes the units of every element in it along. `mark: false` clears the mark the same way. A marked element is read like any other: a condition like `x => !x.DeletionMark` is what leaves it out. An element that is not stored is refused: "is not stored".
+
+### Deleting
+
+- In a hierarchy, an element with elements or groups under it is not deleted: "has elements or groups under it and cannot be deleted". One with nothing under it is, an empty group too.
+- An owner takes the elements of its owned catalogs with it, and of those they own: a nomenclature takes its units, and a unit takes its packages. They go first, the deepest catalog first, then the owner.
+- An element that is not stored is refused: "is not stored".
+- What refers to the element elsewhere is not looked at: a dimension of a register or a requisite of another element is a `Guid`, and it stays as it was.
+
+## Reading
+
+| Reader | What it answers |
+|---|---|
+| `GetAsync(id)` | The element with the id, or null |
+| `FindByCodeAsync(code, owner?, parent?)` | The first element with the code, in the order of the catalog, or null |
+| `FindByDescriptionAsync(description)` | The first element with the description, or null: a description is not checked for uniqueness |
+| `SelectAsync(condition)` | Every element that matches a condition, as [Conditions](Conditions) translates one |
+| `SelectByParentAsync(parent?)` | The elements and groups directly under a parent; without a parent, those of the root |
+| `SelectByOwnerAsync(owner)` | The elements and groups of one owner |
+| `SelectInHierarchyAsync(parent?)` | Everything under a parent, on every level, without the parent itself; without a parent, everything in the catalog |
+
+```csharp
+var pcs = await session.FindByCodeAsync<Unit>("00001", owner: lens.Id);
+var sameCodeUnderAnotherParent = await session.FindByCodeAsync<Job>("SAME-001", parent: second.Id);
+var children = await session.SelectByParentAsync<Nomenclature>(lenses.Id);
+var tree = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id);
+var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);
+```
+
+- The order is that of the catalog: by code, else by description, else by id; the id ends a tie. `SelectInHierarchyAsync` answers in depth first, a parent before its children and siblings in the order of the catalog.
+- The series of the catalog says what tells an element from another with the same code in `FindByCodeAsync`: the series `WithinOwner` needs the owner, "unique within an owner"; the series `WithinParent` takes null for the root. A scope the catalog does not store is refused: "has no owner", "is not hierarchical".
+- A catalog without a code has no search by code: "has no code". One without a description has no search by description: "has no description".
+- `SelectByParentAsync` and `SelectInHierarchyAsync` need a hierarchical catalog: "is not hierarchical". `SelectByOwnerAsync` needs an owned one: "has no owner".
+- A class that is not a catalog of the store: "is not a catalog of this store".
+- A cycle made without the library, which its own writes refuse, does not hang `SelectInHierarchyAsync`: the traversal is cut where an element would come back, and each element appears once.
+- There is no paging: a condition narrows the rows.
+
+## Storage
+
+The schema `cat`, one table per catalog: [Storage](Storage). For `nomenclature`:
+
+```sql
+CREATE TABLE IF NOT EXISTS "cat"."nomenclature" (
+    "id" uuid NOT NULL,
+    "code" varchar(11),
+    "description" varchar(150),
+    "parent" uuid,
+    "is_group" boolean NOT NULL,
+    "deletion_mark" boolean NOT NULL,
+    "article" text,
+    "default_unit" uuid,
+    "service" boolean,
+    CONSTRAINT "pk_nomenclature" PRIMARY KEY ("id")
+);
+CREATE INDEX IF NOT EXISTS "ix_nomenclature_parent" ON "cat"."nomenclature" ("parent");
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT;
+```
+
+## Conditions over elements
+
+A condition of a catalog is a typed lambda over the element, translated as a condition of a register is: [Conditions](Conditions). The standard attributes the catalog stores and the requisites are its fields; one the catalog does not store is refused: "'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition."
+
+## What is not here
+
+No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
