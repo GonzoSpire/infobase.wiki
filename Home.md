@@ -14,7 +14,7 @@ Today the library holds the registers. Catalogs and documents are on the [roadma
 | [Record sets](Record-Sets) | How records are written: replacing by key, replacing the records of a recorder, filters, transactions |
 | [Virtual tables](Virtual-Tables) | How records are read: the records, the slices, the balances, the turnovers, and the rows they answer |
 | [Time and periodicity](Time-and-Periodicity) | Periods and their rounding, moments and boundaries, the time zone of the store |
-| [Conditions](Conditions) | The typed lambda of a virtual table, and the SQL it becomes |
+| [Conditions](Conditions) | The typed lambdas of a virtual table: the condition, the having and the grouping, and the SQL they become |
 | [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
 | [Storage](Storage) | The schema, the tables, the columns and the creation script |
 
@@ -39,7 +39,7 @@ The README, this wiki and the code use one vocabulary.
 | record | An object of the record class: a class marked with `[InformationRegister]` or `[AccumulationRegister]`. |
 | record set | `RegisterSet<T>`: the records of one register written in one call, like a record set of 1C:Enterprise. |
 | recorder | The `Guid` that owns the records of a register subordinate to it: the document that wrote them. |
-| dimension | A part of the key of a record. The virtual tables group by all the dimensions. |
+| dimension | A part of the key of a record. The virtual tables group by all the dimensions, or by those of a grouping. |
 | resource | The value that balances and turnovers are calculated for. |
 | requisite | Data of a record that takes no part in calculations: an attribute, in the English interface of 1C. |
 | period | `Period` of a record: a `DateTimeOffset`, rounded down to the periodicity of its register when the record is written. |
@@ -51,6 +51,8 @@ The README, this wiki and the code use one vocabulary.
 | infobase | The data of one application together with the description of its objects, as 1C:Enterprise calls it. |
 | store, session, model | `InfobaseStore`, one for the application; `InfobaseSession`, one connection; `InfobaseModel`, the registers of the store. |
 | condition | The typed lambda of a virtual table, `Expression<Func<T, bool>>`. It selects the records before they are summed. |
+| grouping | The lambda that names the dimensions a virtual table groups by, `Expression<Func<T, object?>>`: a dimension, or an object of dimensions. Without one, all the dimensions. |
+| having | The typed lambda over the columns a virtual table answers. It selects the rows after they are summed. A having is not a condition. |
 | filter | The lambda of a record set, `RegisterSet<T>.Filter`. It deletes before the write. A filter is not a condition. |
 | totals | The balance of a balance register at the start of an interval, per combination of dimensions, in the table `<name>_totals`. A write corrects them by its difference. |
 | horizon | The latest start of an interval the totals of a register cover: the start of the interval after the current one. |

@@ -11,13 +11,13 @@ A virtual table is a query of the library that reads the records of a register a
 | `TurnoversAsync<T, TRow>` | every accumulation register | The turnovers of a period: as a whole, per recorder, or per interval |
 | `BalanceAndTurnoversAsync<T, TRow>` | a balance register | The balance at the start of every interval, its turnovers, and the balance at its end |
 
-Every reader takes a condition as its argument before the cancellation token: [Conditions](Conditions).
+Every reader takes a condition as its argument before the cancellation token: [Conditions](Conditions). `BalanceAsync`, `TurnoversAsync` and `BalanceAndTurnoversAsync` take a grouping and a having after the condition: [Grouping by a part of the dimensions](#grouping-by-a-part-of-the-dimensions) and [A condition over the rows](#a-condition-over-the-rows).
 
 Rules of every virtual table:
 
 - The condition goes into the `WHERE` of the scan of the table: it selects the records before they are summed, like the Condition parameter in 1C:Enterprise.
-- The rows are grouped by all the dimensions of the register.
-- A combination of dimensions where every value is zero has no row.
+- The rows are grouped by all the dimensions of the register, or by those a grouping names.
+- A combination of dimensions where every value is zero has no row, whatever else is asked of the rows.
 
 ## Records
 
@@ -162,6 +162,121 @@ var rows = await session.BalanceAndTurnoversAsync<StockMovement, StockFlowRow>(
 // March: balance at the start 12, income 0, expense 12, turnover -12, balance at the end 0.
 ```
 
+## Grouping by a part of the dimensions
+
+`BalanceAsync`, `TurnoversAsync` and `BalanceAndTurnoversAsync` group by all the dimensions of the register. A `grouping` names the ones to group by instead, and the other dimensions come together into one row. It is a lambda over the record: a dimension, or an object of dimensions.
+
+```csharp
+// In one warehouse 3 lenses and 1 frame come in; in another warehouse 7 lenses come in.
+
+// A row per warehouse: every nomenclature of a warehouse together, 8 in the first and 7 in the other.
+var byWarehouse = await session.TurnoversAsync<StockMovement, WarehouseTurnoverRow>(
+    day, day.AddDays(1), TurnoverPeriodicity.None,
+    condition: x => x.Warehouse == warehouse || x.Warehouse == otherWarehouse,
+    grouping: x => x.Warehouse);
+
+// An object names several dimensions, in the order it gives them: the columns of the rows follow it.
+var byNomenclature = await session.TurnoversAsync<StockMovement, StockTurnoverRow>(
+    day, day.AddDays(1), TurnoverPeriodicity.None,
+    condition: x => x.Warehouse == warehouse || x.Warehouse == otherWarehouse,
+    grouping: x => new { x.Nomenclature, x.Warehouse });
+// Three rows again, one per nomenclature and warehouse.
+
+// An object without a member names none: one row, the totals of what the condition selects.
+var whole = await session.TurnoversAsync<StockMovement, WarehouseTurnoverRow>(
+    day, day.AddDays(1), TurnoverPeriodicity.None,
+    condition: x => x.Warehouse == warehouse || x.Warehouse == otherWarehouse,
+    grouping: x => new { });
+// 15 lenses came in, 150 in amount.
+```
+
+- Only a dimension can be named. A resource, a requisite, a standard property, a comparison or a method is a `NotSupportedException` when the statement is built, and so is a dimension named twice.
+- A condition still selects the records before they are summed, and may name a dimension outside the grouping.
+- A register that keeps totals answers a balance grouped by a part of the dimensions from the totals as well: they are kept per combination of all the dimensions, and sum into the grouping.
+- The slices and `RecordsAsync` take no grouping: they answer records, not sums.
+
+The turnovers by warehouse, when no condition narrows the records:
+
+```sql
+WITH "src" AS (
+    SELECT "period" AT TIME ZONE @p0 AS "local", "warehouse", "nomenclature", "movement", "quantity", "amount"
+    FROM "reg"."stock"
+    WHERE "period" >= @p1 AND "period" < @p2
+),
+"movements" AS (
+    SELECT "warehouse", CAST(COALESCE(SUM(CASE WHEN "movement" = 1 THEN "quantity" ELSE 0 END), 0) AS numeric) AS "quantity_income", CAST(COALESCE(SUM(CASE WHEN "movement" = 2 THEN "quantity" ELSE 0 END), 0) AS numeric) AS "quantity_expense", CAST(COALESCE(SUM(CASE WHEN "movement" = 1 THEN "amount" ELSE 0 END), 0) AS numeric) AS "amount_income", CAST(COALESCE(SUM(CASE WHEN "movement" = 2 THEN "amount" ELSE 0 END), 0) AS numeric) AS "amount_expense"
+    FROM "src"
+    GROUP BY "warehouse"
+)
+SELECT "warehouse", "quantity_income", "quantity_expense", "amount_income", "amount_expense"
+FROM "movements"
+WHERE NOT ("quantity_income" = 0 AND "quantity_expense" = 0 AND "amount_income" = 0 AND "amount_expense" = 0)
+```
+
+A row class needs only the columns it reads: a property without a column keeps its default value, so a row class of every dimension serves too:
+
+```csharp
+public sealed class WarehouseTurnoverRow
+{
+    public DateTimeOffset Period { get; set; }
+    public Guid Warehouse { get; set; }
+    public decimal QuantityIncome { get; set; }
+    public decimal QuantityExpense { get; set; }
+    public decimal AmountIncome { get; set; }
+    public decimal AmountExpense { get; set; }
+}
+```
+
+`BalanceAsync` answers the record class `T`, so a dimension outside its grouping keeps its default value: `Guid.Empty` in `Nomenclature` is every nomenclature of the warehouse together.
+
+## A condition over the rows
+
+A condition selects the records before they are summed. A `having` selects the rows after it: a lambda over the columns the virtual table answers. It comes after the condition and the grouping.
+
+Over `TurnoversAsync` and `BalanceAndTurnoversAsync` it speaks of the row class, over `BalanceAsync` of the record class.
+
+```csharp
+// 3 lenses come in in one warehouse; 2 go out from another.
+
+// Only the warehouses where something came in.
+var incomes = await session.TurnoversAsync<StockMovement, WarehouseTurnoverRow>(
+    day, day.AddDays(1), TurnoverPeriodicity.None,
+    condition: x => x.Warehouse == warehouse || x.Warehouse == shipping,
+    grouping: x => x.Warehouse,
+    having: row => row.QuantityIncome > 0m);
+
+// Only the rows whose turnover is negative: the warehouse that shipped.
+var losses = await session.BalanceAndTurnoversAsync<StockMovement, WarehouseFlowRow>(
+    day, day.AddDays(1), TurnoverPeriodicity.None,
+    condition: x => x.Warehouse == warehouse || x.Warehouse == shipping,
+    grouping: x => x.Warehouse,
+    having: row => row.QuantityTurnover < 0m);
+// Its turnover is -2.
+
+// A balance where the quantity is above 4: of 3 lenses and 1 frame, only the frame is left.
+var many = await session.BalanceAsync<StockMovement>(day.AddDays(1), x => x.Warehouse == warehouse, having: x => x.Quantity > 4m);
+```
+
+- A property names a column as a row is filled. A property of a row class is the column of its name; a property of the record class is the column of its field, whatever the property is called. A computed column is named after the column of the resource.
+- Every column of the table can be named, `Period` and `Recorder` included. `Period` is compared as the start of the interval, an instant in the time zone of the store, whatever the time zone of the session is.
+- A property that is not a column of the table is a `NotSupportedException` when the statement is built: a dimension outside the grouping, `Movement` in a balance, a property the table does not answer. The message names the columns.
+- A row where every value is zero is left out before the `having` applies, and no `having` brings it back.
+
+The SQL the first query ends with:
+
+```sql
+FROM "movements"
+WHERE NOT ("quantity_income" = 0 AND "quantity_expense" = 0 AND "amount_income" = 0 AND "amount_expense" = 0) AND ("quantity_income" > @p3)
+```
+
+In `BalanceAndTurnoversAsync`, `<column>_turnover` and `<column>_balance_end` are calculated by its last `SELECT`, so a condition over them repeats the calculation:
+
+```sql
+WHERE NOT ("quantity_balance_begin" = 0 AND "quantity_income" = 0 AND "quantity_expense" = 0 AND "amount_balance_begin" = 0 AND "amount_income" = 0 AND "amount_expense" = 0) AND (("quantity_income" - "quantity_expense") < @p4)
+```
+
+The SQL of both lambdas is in [Conditions](Conditions#the-having-and-the-grouping).
+
 ## Rows
 
 `TurnoversAsync`, `BalanceAndTurnoversAsync` and `QueryAsync` read into `TRow`. `RecordsAsync`, the slices and `BalanceAsync` read into the record class `T`.
@@ -173,10 +288,11 @@ var rows = await session.BalanceAndTurnoversAsync<StockMovement, StockFlowRow>(
 - `TRow` needs a parameterless constructor.
 - A computed column is named after the **column** of the resource, not after its property: a resource with `ColumnName = "qty"` answers `qty_income`, so the row needs `QtyIncome`.
 - The types of a property are those of a field, nullable or not, and an enumeration, read from its underlying integer.
+- A `having` names a column the same way, and only a column the query answers: with a grouping, a dimension outside it has no column.
 
 ## Only the SQL
 
-Every virtual table has a twin on `store.Sql` that answers a `SqlStatement` without a connection: `Records<T>`, `SliceLast<T>`, `SliceFirst<T>`, `Balance<T>`, `Turnovers<T>` and `BalanceAndTurnovers<T>`, with the same arguments. The statements are public, so an application can run them its own way, with Dapper or EF Core.
+Every virtual table has a twin on `store.Sql` that answers a `SqlStatement` without a connection: `Records<T>`, `SliceLast<T>`, `SliceFirst<T>` and `Balance<T>`, with the same arguments; `Turnovers<T, TRow>` and `BalanceAndTurnovers<T, TRow>`, with the row class that a `having` speaks of. The statements are public, so an application can run them its own way, with Dapper or EF Core.
 
 ```csharp
 SqlStatement statement = store.Sql.Balance<StockMovement>(day, x => x.Warehouse == warehouse);

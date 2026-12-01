@@ -8,7 +8,7 @@ var stock = await session.BalanceAsync<StockMovement>(day, x => x.Warehouse == w
 var turnover = await session.TurnoversAsync<StockMovement, StockTurnoverRow>(begin, end, TurnoverPeriodicity.Month, x => x.Warehouse == warehouse);
 ```
 
-The condition goes into the `WHERE` of the scan of the table. It selects the records **before** they are aggregated, like the Condition parameter of a virtual table in 1C:Enterprise. There is no condition over the computed columns of a virtual table: `x.QuantityIncome > 0` is not possible, see [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c).
+The condition goes into the `WHERE` of the scan of the table. It selects the records **before** they are aggregated, like the Condition parameter of a virtual table in 1C:Enterprise. A condition over the columns of a virtual table, after they are calculated, is a `having`: [The having and the grouping](#the-having-and-the-grouping).
 
 A condition over the dimensions alone selects whole combinations of dimensions, whatever it compares them with. A register that keeps totals answers such a condition, and no condition at all, from the totals; a condition over anything else, a resource or a standard property, sums the movements: see [Totals](Totals#reading).
 
@@ -81,3 +81,48 @@ The parameters of a condition come after those of the statement: `@p0` is the mo
 - A member of a field, `x.Address.City`.
 - A property that is not a stored field of the register.
 - A `Contains` whose item is not a field of the record.
+
+## The having and the grouping
+
+`BalanceAsync`, `TurnoversAsync` and `BalanceAndTurnoversAsync` take two more lambdas after the condition: a `grouping` and a `having`. What they do to the rows is told in [Virtual tables](Virtual-Tables#grouping-by-a-part-of-the-dimensions); here is what they may contain and the SQL they become.
+
+### The having
+
+A `having` is a condition over the columns the virtual table answers, and it may contain what a condition may: the same comparisons, `AND`, `OR`, `Contains`, arithmetic. Over `TurnoversAsync` and `BalanceAndTurnoversAsync` it speaks of the row class, over `BalanceAsync` of the record class. A property names a column as a row is filled:
+
+- A property of a row class is the column of the snake_case form of its name: `QuantityIncome` is `quantity_income`. A computed column is named after the column of the resource, so a resource stored as `qty` is named by `QtyIncome`.
+- A property of the record class is the column of its field, whatever the property is called: `Quantity` is `qty` where the resource is stored as `qty`.
+
+It goes into the `WHERE` of the last `SELECT` of the statement, with `AND` after the rule that leaves out the rows where every value is zero.
+
+| The lambda | The SQL |
+|---|---|
+| `row => row.QuantityIncome > 0m`, on the turnovers of `stock` by month | `AND ("quantity_income" > @p3)` |
+| `row => row.Period >= february`, on the turnovers of `stock` by month | `AND (("bucket_local" AT TIME ZONE @p0) >= @p3)`: the start of the interval as an instant in the time zone of the store |
+| `row => row.QuantityTurnover < 0m \|\| row.Period >= february`, on the balances and turnovers of `stock` | `AND ((("quantity_income" - "quantity_expense") < @p4) OR (("bucket_local" AT TIME ZONE @p0) >= @p5))` |
+| `x => x.Quantity > 0m`, on the balance of `dealer_stock`, which stores its resource as `qty` and keeps totals | `AND ("qty" > @p2)`: `@p1` is the start of the interval of the totals |
+| `row => row.QtyIncome > 0m`, on the turnovers of `dealer_stock` into a row class | `AND ("qty_income" > @p3)` |
+
+`<column>_turnover` and `<column>_balance_end` are calculated by the last `SELECT` of `BalanceAndTurnoversAsync`, so a condition over them repeats the calculation.
+
+The parameters of a `having` come after those of the statement and of its condition.
+
+### The grouping
+
+A `grouping` names the dimensions the rows are grouped by. It is a lambda over the record with one member, or an object of members:
+
+| The lambda | The rows |
+|---|---|
+| `x => x.Warehouse` | One per warehouse |
+| `x => new { x.Nomenclature, x.Warehouse }` | One per nomenclature and warehouse; the columns of a row follow this order |
+| `x => new { Nomenclature = x.Nomenclature, Warehouse = x.Warehouse }` | The same: the names of the members do not matter |
+| `x => new { }` | One row: the totals of what the condition selects |
+
+### What is rejected
+
+`NotSupportedException`, when the statement is built:
+
+- A `having` over a property that is not a column of the table: a dimension outside the grouping, `Movement` in a balance, a property of the row class no column is named after. The message names the columns: `'Movement' is not a column of the balance of the register 'stock': its columns are 'warehouse', 'nomenclature', 'period', 'quantity', 'amount'.`
+- A `grouping` that is anything but a dimension or an object of dimensions: a comparison, a method, a member of an object that is not a dimension of the record.
+- A `grouping` over a property that is not a dimension: `'Quantity' is not a dimension of the register 'stock': a virtual table is grouped by dimensions alone.`
+- A `grouping` that names a dimension twice.
