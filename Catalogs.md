@@ -88,7 +88,7 @@ Then come the requisites, each in the order of its declaration, as a column of t
 - It has `[Catalog]` and inherits `CatalogElement`. A class with `[Catalog]` and a register attribute is neither: a class is one of them.
 - It is a non-abstract class with a public parameterless constructor.
 - Its name matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters. It names the table `cat.<name>`, its constraint `pk_<name>` and its indexes `ix_<name>_parent`, `ix_<name>_owner` and `ux_<name>_code`, and PostgreSQL cuts an identifier at 63 bytes.
-- A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of a field of a record.
+- A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of [a field of a record](Registers#the-fields), an enumeration among them.
 - The owner named by `Owner` is a catalog of the store. A catalog is not owned in a circle.
 - A catalog and a register may share a name: they live in two schemas. Two catalogs may not.
 
@@ -257,4 +257,4 @@ A condition of a catalog is a typed lambda over the element, translated as a con
 
 ## What is not here
 
-No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.

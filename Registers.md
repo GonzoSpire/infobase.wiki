@@ -88,6 +88,8 @@ Both field attributes take two optional settings:
 
 A field can be a `Guid`, a `string`, a `bool`, a `short`, an `int`, a `long`, a `float`, a `double`, a `decimal`, a `DateTimeOffset`, a `DateTime` or a `DateOnly`, nullable or not. The PostgreSQL type of each is listed in [Storage](Storage#column-types).
 
+A field can also be of an enumeration type, nullable or not. It is stored as its underlying integer: the enumeration has to be over a `short`, an `int` or a `long`, and its column is a `smallint`, an `integer` or a `bigint`. When a record or an element is read, the member comes back from the integer, and a condition compares the field with a member of the enumeration, as it compares `Movement` with `MovementType.Income`. An enumeration can be a dimension or a requisite; a resource it cannot be, as [the rules](#the-rules) say.
+
 The columns of a table go by kind, not by declaration: all the dimensions, then all the resources, then all the requisites. The order of declaration holds inside a group only.
 
 ## The rules
@@ -117,7 +119,8 @@ A field:
 | It is a public instance property with a public getter and setter. | "public getter and setter" |
 | Its column is not `period`, `recorder`, `line_number` or `movement`: every register table uses them for its own columns. | "which every register table uses" |
 | No other field of the class has the same column. | "more than one field with the column" |
-| Its type is one of the supported ones. | `NotSupportedException`: "is not supported for a field of a register" |
+| Its type is one of the supported ones; an enumeration is over a `short`, an `int` or a `long`. | `NotSupportedException`: "is not supported for a field of a record or of an element" |
+| A resource is not of an enumeration type: a resource is summed, and the values of an enumeration are not amounts to add up. It can be a dimension or a requisite. | "of an enumeration type: a resource is summed" |
 | A dimension of a register that keeps totals is not of a nullable type: the totals are kept per combination of dimensions. | "nullable dimension" |
 | A resource of a register that keeps totals adds up: it is a `short`, an `int`, a `long`, a `float`, a `double` or a `decimal`. | "needs numeric resources" |
 

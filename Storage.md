@@ -127,8 +127,9 @@ PostgreSQL gives an identifier 63 bytes, and every name the library derives from
 | `decimal` | `numeric`, without precision or scale |
 | `DateTimeOffset`, `DateTime` | `timestamptz` |
 | `DateOnly` | `date` |
+| An enumeration over `short`, `int` or `long` | `smallint`, `integer` or `bigint`: its underlying integer |
 
-A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property.
+A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property. An enumeration is stored as its underlying integer, so it has to be over a `short`, an `int` or a `long`; one over another type is refused, as [the rules of a field](Registers#the-rules) say.
 
 ## NULL
 
