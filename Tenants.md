@@ -39,7 +39,7 @@ await transaction.CommitAsync();
 | `column` | The name of the column of the tenant, in every table. | `tenant_id` |
 | `setting` | The name of the setting of the transaction that holds the tenant. | `infobase.tenant_id` |
 
-The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
+The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`; and not `version` either, the name under which the readers of the catalogs answer the version of a row. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
 
 `store.Tenancy` is the `InfobaseTenancy` of the store, with its `ColumnName` and its `SettingName`, or null when the store keeps no tenants.
 

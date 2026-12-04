@@ -129,15 +129,20 @@ A `grouping` names the dimensions the rows are grouped by. It is a lambda over t
 
 ## A condition of a catalog
 
-`SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too.
+`SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too. `SelectByParentAsync`, `SelectByOwnerAsync` and `SelectInHierarchyAsync` take one as well, after the parent or the owner: it is appended to their own `WHERE` with `AND`, and it selects the rows that are answered.
 
 ```csharp
 var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);
 var unmarked = await session.SelectAsync<Partner>(x => ids.Contains(x.Id) && !x.DeletionMark);
+var groups = await session.SelectByParentAsync<Nomenclature>(lenses.Id, x => x.IsGroup);
+var elements = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id, x => !x.IsGroup);
 ```
 
 - `Id` is `id`, `Code` is `code` when the catalog has a code, `Description` is `description` when it has one, `Parent` is `parent` when it is hierarchical, `IsGroup` is `is_group` with the hierarchy of groups and elements, `Owner` is `owner` when it is owned, and `DeletionMark` is `deletion_mark`. A requisite is its column, under the name `ColumnName` gives it.
-- A property the catalog does not store is `NotSupportedException`: `'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition.`
+- A property the catalog does not store is `NotSupportedException`: `'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition.'` `Version` is one of those: it is no column of the table.
+- A `Boolean` property alone is a comparison: `x => x.IsGroup` becomes `WHERE "parent" = @p0 AND "is_group"`, and its negation `NOT ("deletion_mark")`. A compound condition is parenthesized as a whole, so that an `OR` inside it does not reach past the `AND` of the reader.
+- The parameters of the reader come first and those of the condition after them: the owner, or the parent when there is one, is `@p0`.
+- In a hierarchy the condition stands on the result of the traversal: an element is answered under a parent that does not match it.
 - The messages speak of the element and the catalog, where those of a register speak of the record: `The element itself is not a condition: compare its fields, like x => x.Description == name.`
 
 The rest of the catalogs is on [Catalogs](Catalogs).

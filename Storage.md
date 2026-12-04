@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS "cat"."nomenclature" (
     CONSTRAINT "pk_nomenclature" PRIMARY KEY ("id")
 );
 CREATE INDEX IF NOT EXISTS "ix_nomenclature_parent" ON "cat"."nomenclature" ("parent");
-CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT WHERE "code" IS NOT NULL;
 CREATE TABLE IF NOT EXISTS "cat"."units" (
     "id" uuid NOT NULL,
     "code" varchar(5),
@@ -103,11 +103,13 @@ CREATE TABLE IF NOT EXISTS "cat"."countries" (
 - `parent` stands on a hierarchical catalog, `is_group` on one with the hierarchy of groups and elements, `owner` on an owned one.
 - A hierarchical catalog gets `ix_<name>_parent` on `parent`, an owned one `ix_<name>_owner` on `owner`.
 - A catalog with a code and a series gets the unique index `ux_<name>_code`: on `code` alone, on `(owner, code)` or on `(parent, code)`, always with `NULLS NOT DISTINCT`. A NULL is no value to a unique index unless told so, and the elements of the root of a hierarchy have no parent and share one series. In a store that keeps tenants the tenant comes in front: `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`.
+- In a catalog with groups the index takes the rows with a code alone, `WHERE "code" IS NOT NULL`. A group may have no code, and two groups without one would meet on the index otherwise. In the other catalogs the library refuses an empty code before the database, so no row is without one. An index that exists is not altered, as the script creates what is absent alone: on a store made before a group could have no code the index stays whole, and a second group without a code there is refused by it as a duplicate. The partial index is for a new store, as [tenants](Tenants) are.
+- No column stores the version of an element. Every reader answers the system column `xmin` of the row as `("xmin"::text)::bigint`, an insert and an update answer it with `RETURNING`, and an update writes only while the row is of the version the element carries: [Catalogs](Catalogs#the-version-of-an-element).
 - There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements.
 
 ## Names
 
-- `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it.
+- `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it. A standard column is refused as a name, and in a catalog so are `path`, `visited` and `trail`, which the reader of a hierarchy gives to columns of its own query.
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
 - The name of a catalog matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ix_<name>_parent` fits in the 63 bytes PostgreSQL gives an identifier. A longer one is refused when the store is built.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
@@ -141,7 +143,7 @@ A dimension of a register subordinate to a recorder that keeps no totals can hol
 
 A write refuses a record with a null in a dimension before the database is touched, in two cases: a register with independent write mode, whose dimensions are key columns; and a register that keeps totals, where a combination with a NULL dimension has no row. Such a register refuses a dimension of a nullable type outright.
 
-In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code, a missing parent and a missing owner: in its own statements, before anything is written.
+In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code of an element, a missing parent and a missing owner: in its own statements, before anything is written. A group may have no code.
 
 In a store that keeps tenants the column `tenant_id` is `NOT NULL` in every table.
 

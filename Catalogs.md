@@ -60,8 +60,8 @@ await using var store = new InfobaseStore(options => options
 | Setting | Meaning | Default |
 |---|---|---|
 | `Hierarchy` | `None`: every element is at the root. `GroupsAndElements`: only a group can be a parent, and `IsGroup` says which one an element is. `Elements`: an element can be the parent of another, and there are no groups. | `None` |
-| `Owner` | The element class of the catalog that owns this one. Every element and group of an owned catalog has an owner. | none: the catalog is not owned |
-| `CodeLength` | Maximum length of the code. Zero: the catalog has no code. | 0 |
+| `Owner` | The element class of the catalog that owns this one. Every element and group of an owned catalog has an owner, and so does its parent: an element and its parent have one owner. | none: the catalog is not owned |
+| `CodeLength` | Maximum length of the code. Zero: the catalog has no code. In a catalog with a code every element has one; a group may have none. | 0 |
 | `DescriptionLength` | Maximum length of the description. Zero: no description. | 150 |
 | `CodeSeries` | Where codes are unique: `WholeCatalog`, `WithinOwner`, `WithinParent`, or `None` to turn the check off. | `WholeCatalog` |
 
@@ -80,10 +80,22 @@ Every element has them, and which a catalog stores follows from its settings. A 
 | `IsGroup` | `is_group` | `Hierarchy` is `GroupsAndElements` |
 | `Owner` | `owner` | the catalog has an owner |
 | `DeletionMark` | `deletion_mark` | always |
+| `Version` | `("xmin"::text)::bigint` | never: it is the system column of the row, which every reader answers |
 
 Then come the requisites, each in the order of its declaration, as a column of the snake_case form of its property, or of `ColumnName`.
 
 In a store that keeps tenants the table starts with the column `tenant_id`, and the primary key is `(tenant_id, id)`: [Tenants](Tenants).
+
+## The version of an element
+
+The version of an element is the number of the transaction that wrote its row last, which PostgreSQL keeps in the system column `xmin`. It is what tells the element as it was read from the same element changed since, as the optimistic lock of 1C:Enterprise does.
+
+- Every reader answers the version with the element. An element that was not read has none: its `Version` is 0.
+- An insert and an update set the version on the object, so that it can be written again right after it was written.
+- An update writes only while the stored row is still of the version the element carries. An element without a version is refused before the database is touched; one whose row is of another version is refused by the statement: another session changed it since it was read.
+- `DeleteAsync` and `SetDeletionMarkAsync` overwrite nothing, so they check the version when the application gives it, after the id, and refuse the same way.
+- A mark changes the version of everything it reaches. Read an element again before you change it after a mark on what is above it.
+- `Version` is no field of a condition: it is no column of the table.
 
 ## Rules of an element class
 
@@ -91,6 +103,7 @@ In a store that keeps tenants the table starts with the column `tenant_id`, and 
 - It is a non-abstract class with a public parameterless constructor.
 - Its name matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters. It names the table `cat.<name>`, its constraint `pk_<name>` and its indexes `ix_<name>_parent`, `ix_<name>_owner` and `ux_<name>_code`, and PostgreSQL cuts an identifier at 63 bytes.
 - A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of [a field of a record](Registers#the-fields), an enumeration among them.
+- The column of a requisite is neither a standard column nor `path`, `visited` or `trail`: the reader of a hierarchy selects every column of the catalog into a recursive query and gives these names to columns of its own, and PostgreSQL refuses two columns of one name there.
 - The owner named by `Owner` is a catalog of the store. A catalog is not owned in a circle.
 - A catalog and a register may share a name: they live in two schemas. Two catalogs may not.
 
@@ -112,7 +125,8 @@ The class:
 A requisite:
 
 - is not a public property with a public getter and setter: "public getter and setter".
-- maps to `id`, `code`, `description`, `parent`, `is_group`, `owner` or `deletion_mark`: "which every catalog table uses for its own columns".
+- maps to `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark` or `version`: "which every catalog table uses for its own columns". The column is refused stored by the catalog or not.
+- maps to `path`, `visited` or `trail`: "which the reader of a hierarchy of the library gives to a column of its own query". The snake_case form of a property is enough to hit the first, as with a requisite called `Path`.
 - repeats the column of another: "more than one field with the column".
 - is marked `[Dimension]` or `[Resource]`: `NotSupportedException`, "a field of an element is a requisite".
 - carries two field attributes: "is marked with 2 field attributes: a property is one field".
@@ -129,12 +143,14 @@ The model:
 An element is written one at a time, in the transaction of the session or in one of its own. In a store that keeps tenants, in the transaction of the application alone: [Tenants](Tenants).
 
 ```csharp
-var lenses = new Nomenclature { Code = "00000000001", Description = "Lenses", IsGroup = true };
+// A group needs no code in a catalog with a code; an element needs one.
+var lenses = new Nomenclature { Description = "Lenses", IsGroup = true };
 await session.InsertAsync(lenses);
-// lenses.Id was empty: a new one is set on the object before the statement
-var lens = new Nomenclature { Code = "00000000002", Description = "Lens 50mm", Parent = lenses.Id, Service = true };
+// lenses.Id was empty: a new one is set on the object before the statement, and the version of the row after it
+var lens = new Nomenclature { Code = "00000000001", Description = "Lens 50mm", Parent = lenses.Id, Service = true };
 await session.InsertAsync(lens);
 
+// The element carries the version of its row: an update writes only while the row is of that version.
 lens.Description = "Lens 50mm f/1.8";
 await session.UpdateAsync(lens);
 
@@ -142,22 +158,26 @@ await session.SetDeletionMarkAsync<Nomenclature>(lenses.Id);
 await session.SetDeletionMarkAsync<Nomenclature>(lenses.Id, mark: false);
 
 await session.DeleteAsync<Nomenclature>(lens.Id);
+await session.DeleteAsync<Nomenclature>(lenses.Id);
 ```
 
-- `InsertAsync` inserts an element. An element without an id gets one before the statement, and it is set on the object, so the application can refer to it right away. An element is never inserted marked: `DeletionMark` is set to false.
-- `UpdateAsync` writes a stored element: its code, its description, its parent, its owner and its requisites. Its kind and its deletion mark stay. An element that is not stored is refused, and so is one without an id.
-- `DeleteAsync` deletes an element, or a group with nothing under it.
-- `SetDeletionMarkAsync` sets or clears the mark.
+- `InsertAsync` inserts an element. An element without an id gets one before the statement, and it is set on the object, so the application can refer to it right away. An element is never inserted marked: `DeletionMark` is set to false. The version of the new row is set on the object after the statement.
+- `UpdateAsync` writes a stored element: its code, its description, its parent, its owner and its requisites. Its kind and its deletion mark stay. An element that is not stored is refused, and so is one without an id, and one without a version, which was not read. Nothing is written when the stored row is of another version. The version of the written row is set on the object after the statement.
+- `DeleteAsync(id, version = 0)` deletes an element, or a group with nothing under it. A version other than zero makes it refuse an element of another version.
+- `SetDeletionMarkAsync(id, mark = true, version = 0)` sets or clears the mark, and checks the version the same way when one is given.
 
 ### What is refused before the database is touched
 
 `InvalidOperationException`, and nothing reaches the database:
 
-- a catalog with a code and an element whose code is empty or longer than `CodeLength`: "the code of the element '…' is empty", "has at most 11".
+- a catalog with a code and an element whose code is empty or longer than `CodeLength`: "the code of the element '…' is empty", "has at most 11". A group may have no code: an empty one is left out of the write, as the code of a catalog without one. A code too long is refused for a group too.
 - a description longer than `DescriptionLength`: "has at most 150".
 - an element of an owned catalog without an owner: "has none".
 - an element that is its own parent: "cannot be its own parent".
 - an update of an element without an id: "has no id".
+- an update of an element without a version: "has no version: an update writes an element as it was read. Read it first, change it, then write it."
+
+The kind of an element comes before its code: in a catalog without groups `IsGroup` is set to false first, so an object cannot pass for a group to escape its code.
 
 ### What the statement itself checks
 
@@ -166,10 +186,13 @@ The library checks the parent and the owner inside the statement: when one of th
 - The parent exists: "is not an element of the catalog 'nomenclature'".
 - In a hierarchy of groups and elements, the parent is a group: "is not a group of the catalog 'nomenclature': only a group can be a parent there".
 - The parent is neither the element itself nor below it: "is the element itself or below it in the catalog 'jobs': an element cannot be its own ancestor".
+- In an owned catalog with a hierarchy, the parent has the owner of the element: "has another owner in the catalog 'contracts': an element and its parent have one owner".
 - The owner exists: "is not an element of the catalog 'nomenclature'".
-- On an update, the element is stored: "is not stored in the catalog 'countries'"; and its kind does not change: "the kind of a stored element cannot change".
+- On an update, the element is stored: "is not stored in the catalog 'countries'"; and it is still of the version it was read with: "was changed by another session since it was read: read it again and repeat the change".
+- On an update, the kind does not change: "the kind of a stored element cannot change".
+- On an update in an owned catalog with a hierarchy, nothing of another owner is under the element when its owner would change: "cannot change: elements or groups under it have another owner. Move what is under it out of it first". What is under a parent has the owner of the parent, and 1C:Enterprise does not carry a new owner down to what is under it: the library keeps what is under it out of another owner instead.
 
-An insert under a group of `nomenclature` is one statement:
+An insert under a group of `nomenclature` is one statement, and it answers the version of the new row:
 
 ```sql
 WITH RECURSIVE "above" AS (
@@ -182,9 +205,29 @@ INSERT INTO "cat"."nomenclature" ("id", "code", "description", "parent", "is_gro
 SELECT @p0, @p1, @p2, @p3, @p4, false, @p5, @p6, @p7
 WHERE EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = @p3 AND "is_group")
   AND NOT EXISTS (SELECT 1 FROM "above" WHERE "id" = @p0)
+RETURNING ("xmin"::text)::bigint
 ```
 
-An element at the root of a catalog without an owner, and an update of an element of a flat catalog, are a plain `INSERT` or `UPDATE` with nothing to check.
+An update of that element writes it only while the row is of the version it was read with, `@p7`:
+
+```sql
+WITH RECURSIVE "above" AS (
+    SELECT "id", "parent" FROM "cat"."nomenclature" WHERE "id" = @p2
+    UNION ALL
+    SELECT "element"."id", "element"."parent" FROM "cat"."nomenclature" "element"
+        JOIN "above" ON "element"."id" = "above"."parent"
+) CYCLE "id" SET "visited" TO true DEFAULT false USING "trail"
+UPDATE "cat"."nomenclature" AS "stored"
+SET "code" = @p0, "description" = @p1, "parent" = @p2, "article" = @p3, "default_unit" = @p4, "service" = @p5
+WHERE "stored"."id" = @p6
+  AND ("stored"."xmin"::text)::bigint = @p7
+  AND "stored"."is_group" = @p8
+  AND EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = @p2 AND "is_group")
+  AND NOT EXISTS (SELECT 1 FROM "above" WHERE "id" = @p6)
+RETURNING ("xmin"::text)::bigint
+```
+
+An element at the root of a catalog without an owner, and an update of an element of a flat catalog, have nothing to check but the version.
 
 ### Uniqueness
 
@@ -195,15 +238,19 @@ The primary key and the index of the code series are what makes a code unique. A
 
 In a store that keeps tenants an id and a code are unique within a tenant: two tenants can have one code.
 
+A violation inside a transaction, the session's or the application's, aborted that transaction: the sentence ends with "The transaction is aborted: roll it back.", and the exception of PostgreSQL stays as the inner exception. Without a transaction the write had one of its own, which is gone with the error, and the session is free to go on.
+
 ### The deletion mark
 
-`SetDeletionMarkAsync` marks an element, everything under it in a hierarchy, and the elements of the catalogs owned by the element and by everything under it, of those they own, and so on, as in 1C:Enterprise: a marked group takes the units of every element in it along. `mark: false` clears the mark the same way. A marked element is read like any other: a condition like `x => !x.DeletionMark` is what leaves it out. An element that is not stored is refused: "is not stored".
+`SetDeletionMarkAsync` marks an element, everything under it in a hierarchy, and the elements of the catalogs owned by the element and by everything under it, of those they own, and so on, as in 1C:Enterprise: a marked group takes the units of every element in it along. `mark: false` clears the mark the same way. A marked element is read like any other: a condition like `x => !x.DeletionMark` is what leaves it out. An element that is not stored is refused: "is not stored", and one that is no longer of the version given: "was changed by another session since it was read".
+
+A mark changes the version of everything it reaches: an element under a marked group is no longer of the version it was read with.
 
 ### Deleting
 
-- In a hierarchy, an element with elements or groups under it is not deleted: "has elements or groups under it and cannot be deleted". One with nothing under it is, an empty group too.
+- In a hierarchy, an element with elements or groups under it is not deleted: "has elements or groups under it and cannot be deleted". One with nothing under it is, an empty group too. A marked element is deleted like any other.
 - An owner takes the elements of its owned catalogs with it, and of those they own: a nomenclature takes its units, and a unit takes its packages. They go first, the deepest catalog first, then the owner.
-- An element that is not stored is refused: "is not stored".
+- An element that is not stored is refused: "is not stored", and one that is no longer of the version given: "was changed by another session since it was read".
 - What refers to the element elsewhere is not looked at: a dimension of a register or a requisite of another element is a `Guid`, and it stays as it was.
 
 ## Reading
@@ -214,19 +261,21 @@ In a store that keeps tenants an id and a code are unique within a tenant: two t
 | `FindByCodeAsync(code, owner?, parent?)` | The first element with the code, in the order of the catalog, or null |
 | `FindByDescriptionAsync(description)` | The first element with the description, or null: a description is not checked for uniqueness |
 | `SelectAsync(condition)` | Every element that matches a condition, as [Conditions](Conditions) translates one |
-| `SelectByParentAsync(parent?)` | The elements and groups directly under a parent; without a parent, those of the root |
-| `SelectByOwnerAsync(owner)` | The elements and groups of one owner |
-| `SelectInHierarchyAsync(parent?)` | Everything under a parent, on every level, without the parent itself; without a parent, everything in the catalog |
+| `SelectByParentAsync(parent?, condition?)` | The elements and groups directly under a parent that match the condition; without a parent, those of the root |
+| `SelectByOwnerAsync(owner, condition?)` | The elements and groups of one owner that match the condition |
+| `SelectInHierarchyAsync(parent?, condition?)` | Everything under a parent, on every level and without the parent itself, that matches the condition; without a parent, everything in the catalog |
 
 ```csharp
 var pcs = await session.FindByCodeAsync<Unit>("00001", owner: lens.Id);
 var sameCodeUnderAnotherParent = await session.FindByCodeAsync<Job>("SAME-001", parent: second.Id);
 var children = await session.SelectByParentAsync<Nomenclature>(lenses.Id);
-var tree = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id);
+var tree = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id, x => !x.IsGroup);
 var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);
 ```
 
-- The order is that of the catalog: by code, else by description, else by id; the id ends a tie. `SelectInHierarchyAsync` answers in depth first, a parent before its children and siblings in the order of the catalog.
+- Every reader answers the version with the element.
+- The order is that of the catalog: by code, else by description, else by id; the id ends a tie. In a catalog with groups and a code a group without a code comes first among its siblings, by its description: it sorts as if its code were empty. `SelectInHierarchyAsync` answers in depth first, a parent before its children and siblings in the order of the catalog.
+- A condition of the last three readers selects the rows that are answered. In a hierarchy it stands on the result of the traversal: an element is answered under a parent that does not match the condition.
 - The series of the catalog says what tells an element from another with the same code in `FindByCodeAsync`: the series `WithinOwner` needs the owner, "unique within an owner"; the series `WithinParent` takes null for the root. A scope the catalog does not store is refused: "has no owner", "is not hierarchical".
 - A catalog without a code has no search by code: "has no code". One without a description has no search by description: "has no description".
 - `SelectByParentAsync` and `SelectInHierarchyAsync` need a hierarchical catalog: "is not hierarchical". `SelectByOwnerAsync` needs an owned one: "has no owner".
@@ -252,13 +301,15 @@ CREATE TABLE IF NOT EXISTS "cat"."nomenclature" (
     CONSTRAINT "pk_nomenclature" PRIMARY KEY ("id")
 );
 CREATE INDEX IF NOT EXISTS "ix_nomenclature_parent" ON "cat"."nomenclature" ("parent");
-CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT WHERE "code" IS NOT NULL;
 ```
+
+No column stores the version of an element: the readers answer the system column `xmin` of the row.
 
 ## Conditions over elements
 
-A condition of a catalog is a typed lambda over the element, translated as a condition of a register is: [Conditions](Conditions). The standard attributes the catalog stores and the requisites are its fields; one the catalog does not store is refused: "'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition."
+A condition of a catalog is a typed lambda over the element, translated as a condition of a register is: [Conditions](Conditions). The standard attributes the catalog stores and the requisites are its fields; one the catalog does not store is refused: "'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition." `Version` is not a field either: it is no column of the table.
 
 ## What is not here
 
-No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
