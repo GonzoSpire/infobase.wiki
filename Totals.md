@@ -45,6 +45,7 @@ await session.RecalculateTotalsAsync<MonthlyStockMovement>();
 
 - `from` keeps the totals of the earlier intervals: `RecalculateTotalsAsync<MonthlyStockMovement>(march)` builds from March on. `null`, the default, builds everything.
 - It reads every movement of the register. Run it as a job or at a quiet time: the writes of the register wait until it ends. Reading goes on.
+- In a store that keeps tenants it rebuilds the movements of the tenant of the transaction alone. To recalculate every tenant, run it once per tenant: [Tenants](Tenants#totals).
 - A register without totals is refused: `InvalidOperationException`, "keeps no totals".
 - It runs in the transaction of the session when one is open, in `ReadCommitted` alone: see [Transactions](#transactions).
 
@@ -54,7 +55,7 @@ A combination carries its balance through the intervals without movements, to th
 
 A write corrects the totals itself, in the transaction of its movements. The totals are current right after it, also after a write dated in the past.
 
-**1. The totals table is locked.** Other writes go on in parallel. The opening of an interval and a recalculation wait for the write to end, and a write waits for them.
+**1. The totals table is locked.** Other writes go on in parallel. The opening of an interval and a recalculation wait for the write to end, and a write waits for them. The lock is for the table as a whole: in a store that keeps tenants the writes of every tenant share it.
 
 **2. The horizon is read.** When it is behind the start of the interval after the current one, the write opens every interval up to it: it is the first write after the start of an interval. Every row of the previous interval goes to the new one with the movements in between added, the rows of zeros included; the rows of zeros left behind go.
 
@@ -109,6 +110,8 @@ var incomes = await session.BalanceAsync<MonthlyStockMovement>(march1, x => x.Wa
 ## Transactions
 
 A write and a recalculation of a register with totals run in `ReadCommitted` alone. The totals are corrected from what the write reads of them, and under `Repeatable Read` a write would not see an interval opened while it ran. In a transaction of the session with another isolation level, `WriteAsync` and `RecalculateTotalsAsync` throw `InvalidOperationException` before the database is touched.
+
+In a store that keeps tenants the session works in the transaction of the application, as [Tenants](Tenants#a-session-in-a-store-that-keeps-tenants) says.
 
 ## What to watch for
 

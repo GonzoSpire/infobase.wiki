@@ -12,6 +12,7 @@
 - [Totals](Totals)
 - [Catalogs](Catalogs)
 - [Storage](Storage)
+- [Tenants](Tenants)
 
 **Elsewhere**
 

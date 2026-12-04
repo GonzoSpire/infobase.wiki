@@ -6,6 +6,8 @@ Everything the library creates is in the schema `reg`, one table per register, a
 
 A table has the standard columns of its kind, then the fields by kind: the dimensions, the resources, the requisites. A column is named after the snake_case form of its property, and every identifier is quoted.
 
+In a store that keeps tenants, every table starts with the column `tenant_id`, and so does every key and index: [Tenants](Tenants).
+
 For three of the registers of [Registers](Registers), an independent information register, a register without periodicity and a balance register, `store.Sql.CreateScript()` answers:
 
 ```sql
@@ -100,7 +102,7 @@ CREATE TABLE IF NOT EXISTS "cat"."countries" (
 - `code` and `description` are a `varchar` of the length the catalog names in `CodeLength` and `DescriptionLength`; the column is absent when the length is zero.
 - `parent` stands on a hierarchical catalog, `is_group` on one with the hierarchy of groups and elements, `owner` on an owned one.
 - A hierarchical catalog gets `ix_<name>_parent` on `parent`, an owned one `ix_<name>_owner` on `owner`.
-- A catalog with a code and a series gets the unique index `ux_<name>_code`: on `code` alone, on `(owner, code)` or on `(parent, code)`, always with `NULLS NOT DISTINCT`. A NULL is no value to a unique index unless told so, and the elements of the root of a hierarchy have no parent and share one series.
+- A catalog with a code and a series gets the unique index `ux_<name>_code`: on `code` alone, on `(owner, code)` or on `(parent, code)`, always with `NULLS NOT DISTINCT`. A NULL is no value to a unique index unless told so, and the elements of the root of a hierarchy have no parent and share one series. In a store that keeps tenants the tenant comes in front: `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`.
 - There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements.
 
 ## Names
@@ -141,17 +143,20 @@ A write refuses a record with a null in a dimension before the database is touch
 
 In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code, a missing parent and a missing owner: in its own statements, before anything is written.
 
+In a store that keeps tenants the column `tenant_id` is `NOT NULL` in every table.
+
 ## Creating the schema
 
 - `await store.EnsureCreatedAsync()` creates the schemas and the tables where they do not exist yet: it runs `CreateScript()` in a transaction.
 - `store.Sql.CreateScript()` answers the script: the part of the registers always, the part of the catalogs when the model has one. Give it to the tool that manages the migrations of the application.
 - Everything in the script is `IF NOT EXISTS`: it is safe to run again, and it never alters a table that exists.
+- In a store that keeps tenants the script also enables and forces the row-level security of every table and creates its policy, under a guard that keeps the script safe to run again: [Tenants](Tenants#the-row-level-security).
 
 There are no migrations. A change of a record class does not change its table: a new field needs an `ALTER TABLE` of the application.
 
 ## Values
 
-Every value of the application is a parameter: `@p0`, `@p1` and so on, in the order of their creation. The only literals in the SQL are the constants of the library itself, like `"movement" = 1`.
+Every value of the application is a parameter: `@p0`, `@p1` and so on, in the order of their creation. The only literals in the SQL are the constants of the library itself, like `"movement" = 1`. The tenant of a new row is the one value that is neither: the server evaluates it.
 
 | A value | Goes to PostgreSQL as |
 |---|---|
@@ -159,3 +164,4 @@ Every value of the application is a parameter: `@p0`, `@p1` and so on, in the or
 | A `DateTime` | UTC too: `Unspecified` is read as UTC, `Local` is converted |
 | An enumeration | Its underlying integer |
 | `null` | `DBNull` |
+| The tenant of a new row | Not a parameter: `NULLIF(current_setting('infobase.tenant_id', true), '')::uuid`, evaluated by the server in the transaction |

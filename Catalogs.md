@@ -83,6 +83,8 @@ Every element has them, and which a catalog stores follows from its settings. A 
 
 Then come the requisites, each in the order of its declaration, as a column of the snake_case form of its property, or of `ColumnName`.
 
+In a store that keeps tenants the table starts with the column `tenant_id`, and the primary key is `(tenant_id, id)`: [Tenants](Tenants).
+
 ## Rules of an element class
 
 - It has `[Catalog]` and inherits `CatalogElement`. A class with `[Catalog]` and a register attribute is neither: a class is one of them.
@@ -124,7 +126,7 @@ The model:
 
 ## Writing an element
 
-An element is written one at a time, in the transaction of the session or in one of its own.
+An element is written one at a time, in the transaction of the session or in one of its own. In a store that keeps tenants, in the transaction of the application alone: [Tenants](Tenants).
 
 ```csharp
 var lenses = new Nomenclature { Code = "00000000001", Description = "Lenses", IsGroup = true };
@@ -190,6 +192,8 @@ The primary key and the index of the code series are what makes a code unique. A
 
 - the id of a stored element: "'…' is already stored in the catalog 'countries': insert a new element, or update the stored one".
 - a code: "The code '00000000002' of the element '…' is not unique in the catalog 'nomenclature'", "among the elements of the owner '…' in the catalog 'units'", or "among the elements of the root of the catalog 'jobs'".
+
+In a store that keeps tenants an id and a code are unique within a tenant: two tenants can have one code.
 
 ### The deletion mark
 

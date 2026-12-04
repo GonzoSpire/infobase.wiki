@@ -35,7 +35,7 @@ A filter is not a condition. A condition selects the records a virtual table rea
 - A register subordinate to a recorder needs `set.Recorder`; without it the write throws `InvalidOperationException`. Every record receives the recorder and `LineNumber` = its index + 1, and a period: an accumulation register takes `set.Period` for all of them, rounded to a second; an information register rounds the period of each record to its own periodicity. `set.Filter` is not looked at.
 - An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. Its dimensions are the key of its records, so a record with a null in a dimension is rejected with `InvalidOperationException`, and so are two records with one key: the period and the dimensions of a periodic register, the dimensions alone of one without periodicity. A periodic one rounds the period of every record.
 
-**2. The statements run in one transaction.** The write runs in the transaction of the session when one is open. Without one, it opens a `ReadCommitted` transaction, commits it, and on a failure rolls it back and throws the original exception.
+**2. The statements run in one transaction.** The write runs in the transaction of the session when one is open. Without one, it opens a `ReadCommitted` transaction, commits it, and on a failure rolls it back and throws the original exception. In a store that keeps tenants a session has no transaction of its own to open: without one the write throws `InvalidOperationException` before the database is touched, as [Tenants](Tenants#a-session-in-a-store-that-keeps-tenants) says.
 
 **3. The statements, in this order:**
 
@@ -113,10 +113,10 @@ await session.CommitAsync();
 | Method | Meaning |
 |---|---|
 | `BeginTransactionAsync(isolationLevel)` | Opens a transaction; `ReadCommitted` by default. A second one on the same session throws `InvalidOperationException`. |
-| `CommitAsync` | Commits the transaction. Without one, `InvalidOperationException`. |
-| `RollbackAsync` | Rolls the transaction back. Without one, nothing happens. |
+| `CommitAsync` | Commits the transaction. Without one, `InvalidOperationException`; when the transaction is the application's, `InvalidOperationException` too. |
+| `RollbackAsync` | Rolls the transaction back. Without one, nothing happens. When the transaction is the application's, `InvalidOperationException`. |
 
-The application may run its own commands on `session.Connection` and `session.Transaction`. `DisposeAsync` of a session closes its connection; a transaction that is still open rolls back with it.
+The application may run its own commands on `session.Connection` and `session.Transaction`. `DisposeAsync` of a session closes its connection; a transaction that is still open rolls back with it. A session over the connection of the application closes neither: `store.OpenSessionAsync(connection, transaction)` opens one, and the connection and the transaction are left to the application. Whatever else runs on that connection and in that transaction is one transaction with the writes of the session. In a store that keeps tenants that is the way to work: [Tenants](Tenants).
 
 A register that keeps totals is written in `ReadCommitted` alone: in a transaction of the session with another isolation level, `WriteAsync` throws `InvalidOperationException` before the database is touched. See [Totals](Totals#transactions).
 

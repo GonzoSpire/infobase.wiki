@@ -4,7 +4,7 @@ Infobase is the kernel of a business application on .NET and PostgreSQL, with th
 
 This wiki is the reference: what every object is, what every method answers and which rules it follows. The [README](https://github.com/GonzoSpire/infobase) is the overview, with the installation and the quick start.
 
-Today the library holds the registers and the catalogs. Documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
+Today the library holds the registers and the catalogs, and a store can keep tenants. Documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
 
 ## The pages
 
@@ -18,12 +18,13 @@ Today the library holds the registers and the catalogs. Documents are on the [ro
 | [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
 | [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes and their series, how elements are written, marked, deleted and read |
 | [Storage](Storage) | The schemas, the tables, the columns and the creation script |
+| [Tenants](Tenants) | How a store keeps tenants: the column of the tenant, the setting of the transaction, a session over the connection of the application, the row-level security |
 
 What the library does not have relative to the 1C:Enterprise platform is listed in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
 
 ## Namespaces
 
-The store, the session and the SQL statement are in `Infobase`, and so is `[Requisite]`, which a record and an element share. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. Everything that belongs to the catalogs is in `Infobase.Catalogs`: the attribute, the base class of an element, the hierarchies, the code series and the description of a catalog. The model of the store is in `Infobase.Metadata`.
+The store, the session, the SQL statement and `InfobaseTenancy` are in `Infobase`, and so is `[Requisite]`, which a record and an element share. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. Everything that belongs to the catalogs is in `Infobase.Catalogs`: the attribute, the base class of an element, the hierarchies, the code series and the description of a catalog. The model of the store is in `Infobase.Metadata`.
 
 ```csharp
 using Infobase;
@@ -68,3 +69,4 @@ The README, this wiki and the code use one vocabulary.
 | totals | The balance of a balance register at the start of an interval, per combination of dimensions, in the table `<name>_totals`. A write corrects them by its difference. |
 | horizon | The latest start of an interval the totals of a register cover: the start of the interval after the current one. |
 | recalculation | `RecalculateTotalsAsync`: the totals of a register are built again from its movements. |
+| tenant | A part of a store that holds the rows of one customer of the application. On behalf of one tenant the rows of another are neither seen nor changed. |

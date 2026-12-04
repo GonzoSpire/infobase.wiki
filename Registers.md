@@ -16,6 +16,8 @@ There are two kinds, and each comes in two forms:
 | Virtual tables | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `SliceLast`, `SliceFirst` (periodic only) | `Records`, `Balance`, `Turnovers`, `BalanceAndTurnovers` | `Records`, `Turnovers` |
 | Totals | none | none | optional: `TotalsPeriodicity` of the attribute | none |
 
+In a store that keeps tenants every table starts with the column `tenant_id`, and every primary key with it: [Tenants](Tenants#the-column-of-the-tenant).
+
 An information register keeps a value per combination of dimensions: a price, a setting, a course. An accumulation register keeps movements written by recorders and sums them. A balance register leaves a balance, because every movement is an income or an expense; a turnover register only adds up.
 
 An information register subordinate to a recorder can have no periodicity, and it has none unless `Periodicity` is set. It then has no `period` column: `RecordsAsync` works, and a slice throws, as for any register without periodicity.
@@ -164,7 +166,7 @@ await using var store = new InfobaseStore(options => options
 | `Register(Type recordType)` | The same, with a type that the application has at run time. |
 | `RegisterFrom(Assembly assembly)` | Adds every marked non-abstract class of an assembly, in the order of their full names. |
 
-The store does not connect when it is built: the connection string is first used by `EnsureCreatedAsync` or `OpenSessionAsync`. A data source given with `WithDataSource` stays open when the store is disposed; one built from a connection string closes with the store.
+The store does not connect when it is built: the connection string is first used by `EnsureCreatedAsync` or `OpenSessionAsync`. A data source given with `WithDataSource` stays open when the store is disposed; one built from a connection string closes with the store. `WithTenancy` is a setting of the store too: [Tenants](Tenants).
 
 ## Reading the model
 
@@ -190,7 +192,8 @@ foreach (var definition in store.Model.Registers)
 | `TotalsPeriodicity`, `HasTotals` | The periodicity of the intervals of the totals, or null when the register keeps none; whether it keeps them. |
 | `IsPeriodic`, `HasRecorder`, `HasMovement` | Whether the table has the column `period`, the columns `recorder` and `line_number`, the column `movement`. |
 | `Dimensions`, `Resources`, `Requisites`, `Fields` | The fields by kind; `Fields` is all of them. |
-| `KeyColumns` | The columns of the primary key. |
+| `KeyColumns` | The columns of the primary key; `tenant_id` comes first in a store that keeps tenants. |
+| `TenantColumn` | The column of the tenant of the store, which every key starts with; null when the store keeps no tenants. |
 | `QuotedTableName`, `QuotedTotalsTableName` | The table quoted for SQL, for example `"reg"."prices"`; the totals table of a register that keeps them. |
 
 A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `SqlType`, the `IsNullable` and the `ClrType`.
