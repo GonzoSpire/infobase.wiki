@@ -140,7 +140,7 @@ The model:
 
 ## Writing an element
 
-An element is written one at a time, in the transaction of the session or in one of its own. In a store that keeps tenants, in the transaction of the application alone: [Tenants](Tenants).
+An element is written on its own, or in a [set of elements](#writing-a-set-of-elements), in the transaction of the session or in one of its own. In a store that keeps tenants, in the transaction of the application alone: [Tenants](Tenants).
 
 ```csharp
 // A group needs no code in a catalog with a code; an element needs one.
@@ -253,6 +253,127 @@ A mark changes the version of everything it reaches: an element under a marked g
 - An element that is not stored is refused: "is not stored", and one that is no longer of the version given: "was changed by another session since it was read".
 - What refers to the element elsewhere is not looked at: a dimension of a register or a requisite of another element is a `Guid`, and it stays as it was.
 
+## Writing a set of elements
+
+A set of elements is written, updated or deleted in one call and in one statement: `InsertManyAsync`, `UpdateManyAsync` and `DeleteManyAsync`. A set is written as a whole: when one element fails a check, nothing is written, in the transaction of the caller as elsewhere, and `CatalogWriteException` names every element that fails a check with its reason. An empty set writes nothing and does not touch the database.
+
+```csharp
+var lenses = new Nomenclature { Description = "Lenses", IsGroup = true };
+var frames = new Nomenclature { Description = "Frames", IsGroup = true };
+await session.InsertManyAsync(new[] { lenses, frames });                 // the Id and the Version of each are set
+
+var lens = new Nomenclature { Code = "00000000001", Description = "Lens 50mm", Parent = lenses.Id };
+var frame = new Nomenclature { Code = "00000000002", Description = "Frame", Parent = frames.Id };
+await session.InsertManyAsync(new[] { lens, frame });
+
+// An update takes the elements as they were read; a delete takes the id and the version of each.
+lens.Description = "Lens 50mm f/1.8";
+frame.Description = "Frame 24x36";
+await session.UpdateManyAsync(new[] { lens, frame });
+await session.DeleteManyAsync<Nomenclature>(new[] { (lens.Id, lens.Version), (frame.Id, frame.Version) });
+
+// One refused element refuses the set: nothing is written, and the exception names what failed.
+try
+{
+    await session.InsertManyAsync(new[]
+    {
+        new Nomenclature { Code = "00000000003", Description = "Lens cap", Parent = lenses.Id },
+        new Nomenclature { Code = "00000000004", Description = "Tripod", Parent = Guid.NewGuid() },
+    });
+}
+catch (CatalogWriteException error)
+{
+    // Nothing is written. error.Refused holds the tripod alone:
+    // "The parent '…' of the element '…' is not an element of the catalog 'nomenclature'."
+}
+```
+
+- Every element is checked as the write of one element checks it: [what is refused before the database is touched](#what-is-refused-before-the-database-is-touched) and [what the statement itself checks](#what-the-statement-itself-checks) hold for each of them.
+- The rows go to PostgreSQL as one array per column, so that a set of any size is one statement. The statement writes only when every row passes its checks, and it raises no error when it writes nothing: the transaction of the caller is not aborted and goes on.
+- On the happy path the statement is the only round trip. When it writes nothing, one more statement reads a row of flags per element, and the exception is built from them.
+- An id or a code that is stored already is one of the checks of the statement, with its reason. For one element it is still the exception of PostgreSQL, which aborts a transaction; for a set, only another session storing one while the set is being written answers that exception.
+- `CatalogWriteException` is an `InvalidOperationException` with `CatalogName` and `Refused`: the elements that fail a check, in the order of the set, each with its `Id`, its `Reason` and the `Element` as it was given, which is null for a delete. Its message carries the first ten reasons. An element that passes its own checks and is not written because the set is refused is not among them: to skip what is refused, write the set again without it.
+- A delete takes the elements by their ids and by the versions they were read with, as `DeleteAsync` does, and zero means no check. One element with elements or groups under it refuses the set. An owner takes the elements of its owned catalogs with it, for every element of the set.
+
+### The elements of a set do not refer to one another
+
+The parent of an element of a set is stored before the set is written, on an insert and on an update: a group and the elements under it are two calls. A file is loaded by one call per level of its hierarchy, as the id of each group is set on its object by the call that writes it.
+
+### What refuses a set before the database is touched
+
+`CatalogWriteException`, and nothing reaches the database. Every element that fails is named, not the first one alone, in the order of the set, each with the sentence the write of one element would be refused with:
+
+- an element that cannot be written, as [one is above](#what-is-refused-before-the-database-is-touched): an empty code, a code or a description too long, an element without an owner, an update without an id or a version.
+- two elements of the set with one id: "The set has more than one element with the id '…' in the catalog 'nomenclature': one id, one element." Both are named, and a delete says the same of two rows.
+- two elements with one code where the code series makes it one: "The set has more than one element with the code '…' in the catalog 'nomenclature': one code, one element.", "among the elements of the owner '…' in the catalog 'units'", or "among the elements of the root of the catalog 'jobs'". Two groups without a code are no double.
+- a parent that is in the set: "The parent '…' of the element '…' is written in the same set: write it first, then what goes under it."
+
+### What the statement of a set checks
+
+The checks are those of the write of one element, for each row, and what the set needs on top of them. An insert of two elements under a group of `nomenclature`:
+
+```sql
+WITH "set" AS (
+    SELECT * FROM unnest(@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7) AS "source" ("id", "code", "description", "parent", "is_group", "article", "default_unit", "service")
+),
+"checked" AS (
+    SELECT "id", "code", "description", "parent", "is_group", "article", "default_unit", "service", (
+        NOT EXISTS (SELECT 1 FROM "cat"."nomenclature" "stored" WHERE "stored"."id" = "set"."id")
+        AND NOT EXISTS (SELECT 1 FROM "cat"."nomenclature" "stored" WHERE "stored"."code" IS NOT DISTINCT FROM "set"."code" AND "set"."code" IS NOT NULL)
+        AND ("set"."parent" IS NULL OR EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = "set"."parent" AND "is_group"))
+    ) AS "ok"
+    FROM "set"
+)
+INSERT INTO "cat"."nomenclature" ("id", "code", "description", "parent", "is_group", "deletion_mark", "article", "default_unit", "service")
+SELECT "id", "code", "description", "parent", "is_group", false, "article", "default_unit", "service"
+FROM "checked"
+WHERE (SELECT bool_and("ok") FROM "checked")
+RETURNING "id", ("xmin"::text)::bigint
+```
+
+- `"ok"` says whether the row passes every check: its id and its code are free among the stored rows, and its parent is stored and can stand above it. The write stands on `(SELECT bool_and("ok") FROM "checked")`: all the rows pass, or none is written.
+- The statement answers the id and the version of every new row, and the version is set on each object.
+- An insert of a set has no ancestors to walk: a new element stands under a stored parent, so nothing stored stands under it, and no element of the set stands under another.
+- An update of a set looks for the parent of each element among the ancestors of the element **in the tree as the set would leave it**. Two moves that pass alone can make a cycle together: A under X and B under Y, where X is stored under B and Y under A. One statement sees the stored tree, so the walk follows the parent that the set gives to an element of the set:
+
+```sql
+"above" AS (
+    SELECT "set"."id", "element"."id" AS "ancestor", CASE WHEN "written"."id" IS NULL THEN "element"."parent" ELSE "written"."parent" END AS "parent"
+    FROM "set"
+        JOIN "cat"."nomenclature" "element" ON "element"."id" = "set"."parent"
+        LEFT JOIN "set" "written" ON "written"."id" = "element"."id"
+    UNION ALL
+    SELECT "above"."id", "element"."id", CASE WHEN "written"."id" IS NULL THEN "element"."parent" ELSE "written"."parent" END
+    FROM "above"
+        JOIN "cat"."nomenclature" "element" ON "element"."id" = "above"."parent"
+        LEFT JOIN "set" "written" ON "written"."id" = "element"."id"
+) CYCLE "id", "ancestor" SET "visited" TO true DEFAULT false USING "trail"
+```
+
+  `"written"` is the element of the set when the walk meets one: its parent is the one the set gives it, a null at the root included. The cycle clause names two columns, as a row of the walk is told by the element of the set and by its ancestor. A cycle clause over several columns needs PostgreSQL 18.
+- A delete of a set checks every row as `DeleteAsync` does, and stands on all of them passing:
+
+```sql
+WITH "set" AS (
+    SELECT * FROM unnest(@p0, @p1) AS "source" ("id", "version")
+),
+"checked" AS (
+    SELECT "id", "version", (
+        EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = "set"."id")
+        AND ("set"."version" = 0 OR EXISTS (SELECT 1 FROM "cat"."nomenclature" WHERE "id" = "set"."id" AND ("xmin"::text)::bigint = "set"."version"))
+        AND NOT EXISTS (SELECT 1 FROM "cat"."nomenclature" "child" WHERE "child"."parent" = "set"."id")
+    ) AS "ok"
+    FROM "set"
+),
+"deleted" AS (
+    DELETE FROM "cat"."nomenclature"
+    WHERE "id" IN (SELECT "id" FROM "checked")
+      AND (SELECT bool_and("ok") FROM "checked")
+    RETURNING "id"
+)
+SELECT "id" FROM "deleted"
+```
+
 ## Reading
 
 | Reader | What it answers |
@@ -348,4 +469,4 @@ A condition of a catalog is a typed lambda over the element, translated as a con
 
 ## What is not here
 
-No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write. A page is asked by an offset and a limit alone: the readers do not go on from the last element read, and none of them counts the rows. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most. The elements of a set do not refer to one another: a group is written before what goes under it. A page is asked by an offset and a limit alone: the readers do not go on from the last element read, and none of them counts the rows. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
