@@ -138,8 +138,8 @@ var groups = await session.SelectByParentAsync<Nomenclature>(lenses.Id, x => x.I
 var elements = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id, x => !x.IsGroup);
 ```
 
-- `Id` is `id`, `Code` is `code` when the catalog has a code, `Description` is `description` when it has one, `Parent` is `parent` when it is hierarchical, `IsGroup` is `is_group` with the hierarchy of groups and elements, `Owner` is `owner` when it is owned, and `DeletionMark` is `deletion_mark`. A requisite is its column, under the name `ColumnName` gives it.
-- A property the catalog does not store is `NotSupportedException`: `'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition.'` `Version` is one of those: it is no column of the table.
+- `Id` is `id`, `Code` is `code` when the catalog has a code, `Description` is `description` when it has one, `Parent` is `parent` when it is hierarchical, `IsGroup` is `is_group` with the hierarchy of groups and elements, `Owner` is `owner` when it is owned, `DeletionMark` is `deletion_mark`, and `Predefined` is `predefined` when the catalog declares predefined elements: `x => x.Predefined != null` becomes `("predefined" IS NOT NULL)`. A requisite is its column, under the name `ColumnName` gives it.
+- A property the catalog does not store is `NotSupportedException`: `'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition.'` `Version` is one of those: it is no column of the table. So is `Predefined` in a catalog that declares no predefined element: the statements of that catalog do not name the column.
 - A `Boolean` property alone is a comparison: `x => x.IsGroup` becomes `WHERE "parent" = @p0 AND "is_group"`, and its negation `NOT ("deletion_mark")`. A compound condition is parenthesized as a whole, so that an `OR` inside it does not reach past the `AND` of the reader.
 - The parameters of the reader come first and those of the condition after them: the owner, or the parent when there is one, is `@p0`.
 - In a hierarchy the condition stands on the result of the traversal: an element is answered under a parent that does not match it.

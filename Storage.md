@@ -62,7 +62,7 @@ CREATE INDEX IF NOT EXISTS "ix_monthly_stock_period" ON "reg"."monthly_stock" ("
 
 ## Catalog tables
 
-The catalogs are in the schema `cat`, one table per catalog, with the standard columns the catalog has, then the requisites. For `nomenclature`, `units` and `countries` of [Catalogs](Catalogs), `store.Sql.CreateScript()` answers, after the registers:
+The catalogs are in the schema `cat`, one table per catalog, with the standard columns the catalog has, then the requisites. For `nomenclature`, `units`, `countries` and `currencies` of [Catalogs](Catalogs), `store.Sql.CreateScript()` answers, after the registers:
 
 ```sql
 CREATE SCHEMA IF NOT EXISTS "cat";
@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS "cat"."nomenclature" (
     "parent" uuid,
     "is_group" boolean NOT NULL,
     "deletion_mark" boolean NOT NULL,
+    "predefined" text,
     "article" text,
     "default_unit" uuid,
     "service" boolean,
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS "cat"."units" (
     "description" varchar(150),
     "owner" uuid,
     "deletion_mark" boolean NOT NULL,
+    "predefined" text,
     "factor" numeric,
     CONSTRAINT "pk_units" PRIMARY KEY ("id")
 );
@@ -95,8 +97,19 @@ CREATE TABLE IF NOT EXISTS "cat"."countries" (
     "id" uuid NOT NULL,
     "description" varchar(150),
     "deletion_mark" boolean NOT NULL,
+    "predefined" text,
     CONSTRAINT "pk_countries" PRIMARY KEY ("id")
 );
+CREATE TABLE IF NOT EXISTS "cat"."currencies" (
+    "id" uuid NOT NULL,
+    "code" varchar(3),
+    "description" varchar(150),
+    "deletion_mark" boolean NOT NULL,
+    "predefined" text,
+    CONSTRAINT "pk_currencies" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_code" ON "cat"."currencies" ("code") NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_predef" ON "cat"."currencies" ("predefined") WHERE "predefined" IS NOT NULL;
 ```
 
 - `code` and `description` are a `varchar` of the length the catalog names in `CodeLength` and `DescriptionLength`; the column is absent when the length is zero.
@@ -104,6 +117,7 @@ CREATE TABLE IF NOT EXISTS "cat"."countries" (
 - A hierarchical catalog gets `ix_<name>_parent` on `parent`, an owned one `ix_<name>_owner` on `owner`.
 - A catalog with a code and a series gets the unique index `ux_<name>_code`: on `code` alone, on `(owner, code)` or on `(parent, code)`, always with `NULLS NOT DISTINCT`. A NULL is no value to a unique index unless told so, and the elements of the root of a hierarchy have no parent and share one series. In a store that keeps tenants the tenant comes in front: `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`.
 - In a catalog with groups the index takes the rows with a code alone, `WHERE "code" IS NOT NULL`. A group may have no code, and two groups without one would meet on the index otherwise. In the other catalogs the library refuses an empty code before the database, so no row is without one. An index that exists is not altered, as the script creates what is absent alone: on a store made before a group could have no code the index stays whole, and a second group without a code there is refused by it as a duplicate. The partial index is for a new store, as [tenants](Tenants) are.
+- `predefined` stands on every table of a catalog: the name of a [predefined element](Catalogs#predefined-elements), or NULL for every other row. A catalog that declares predefined elements gets the unique index `ux_<name>_predef` on the rows that have a name, with the tenant in front in a store that keeps them; a catalog that declares none gets no index, and its statements do not name the column. The script adds nothing to a table that exists: a catalog that gets predefined elements on a table made before the column is refused by `EnsureCreatedAsync`, `column "predefined" does not exist`, until the application adds it with `ALTER TABLE "cat"."<name>" ADD COLUMN "predefined" text;`. The index comes with the next run.
 - No column stores the version of an element. Every reader answers the system column `xmin` of the row as `("xmin"::text)::bigint`, an insert and an update answer it with `RETURNING`, and an update writes only while the row is of the version the element carries: [Catalogs](Catalogs#the-version-of-an-element).
 - There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements.
 
@@ -111,7 +125,7 @@ CREATE TABLE IF NOT EXISTS "cat"."countries" (
 
 - `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it. A standard column is refused as a name, and in a catalog so are `path`, `visited` and `trail`, which the reader of a hierarchy gives to columns of its own query.
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
-- The name of a catalog matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ix_<name>_parent` fits in the 63 bytes PostgreSQL gives an identifier. A longer one is refused when the store is built.
+- The name of a catalog matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ux_<name>_predef` fits in the 63 bytes PostgreSQL gives an identifier. A longer one is refused when the store is built.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
 
 PostgreSQL gives an identifier 63 bytes, and every name the library derives from the name of a register has to fit in them. The table and `pk_<name>` fit any allowed name. The index `ix_<name>_dims` fits a name of 55 characters: a periodic register with dimensions should keep its name that short. A name of 56 to 59 characters is accepted too, and the server then cuts the suffix off the name of the index, with a notice: the index is called `ix_<name>_dim`, `_di`, `_d` or `ix_<name>_`. The name of the register always fits inside, so the index keeps a name of its own. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
@@ -149,7 +163,7 @@ In a store that keeps tenants the column `tenant_id` is `NOT NULL` in every tabl
 
 ## Creating the schema
 
-- `await store.EnsureCreatedAsync()` creates the schemas and the tables where they do not exist yet: it runs `CreateScript()` in a transaction.
+- `await store.EnsureCreatedAsync()` creates the schemas and the tables where they do not exist yet: it runs `CreateScript()` in a transaction. In a store that keeps no tenants it then writes the [predefined elements](Catalogs#predefined-elements) that are absent, as `session.WritePredefinedAsync()` does.
 - `store.Sql.CreateScript()` answers the script: the part of the registers always, the part of the catalogs when the model has one. Give it to the tool that manages the migrations of the application.
 - Everything in the script is `IF NOT EXISTS`: it is safe to run again, and it never alters a table that exists.
 - In a store that keeps tenants the script also enables and forces the row-level security of every table and creates its policy, under a guard that keeps the script safe to run again: [Tenants](Tenants#the-row-level-security).

@@ -39,7 +39,7 @@ await transaction.CommitAsync();
 | `column` | The name of the column of the tenant, in every table. | `tenant_id` |
 | `setting` | The name of the setting of the transaction that holds the tenant. | `infobase.tenant_id` |
 
-The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`; and not `version` either, the name under which the readers of the catalogs answer the version of a row. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
+The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`, `predefined`; and not `version` either, the name under which the readers of the catalogs answer the version of a row. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
 
 `store.Tenancy` is the `InfobaseTenancy` of the store, with its `ColumnName` and its `SettingName`, or null when the store keeps no tenants.
 
@@ -65,7 +65,7 @@ Every key and index starts with it:
 | The totals table of a register | `tenant_id`, `period`, the dimensions |
 | A catalog | `tenant_id`, `id` |
 
-The unique index of a code series is `ux_<name>_code` on `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`. The indexes `ix_<name>_dims`, `ix_<name>_period`, `ix_<name>_parent` and `ix_<name>_owner` start with `tenant_id` too, so that a query of one tenant reads one range of every index.
+The unique index of a code series is `ux_<name>_code` on `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`, and the unique index of the names of the predefined elements is `ux_<name>_predef` on `(tenant_id, predefined)`. The indexes `ix_<name>_dims`, `ix_<name>_period`, `ix_<name>_parent` and `ix_<name>_owner` start with `tenant_id` too, so that a query of one tenant reads one range of every index.
 
 So a code, an id and a recorder are unique within a tenant, and two tenants can hold one key of a register. No primary key guards a global uniqueness any more.
 
@@ -156,6 +156,27 @@ In a store that keeps tenants the totals are those of the tenant of the transact
 `RecalculateTotalsAsync` recalculates the tenant of its transaction. To recalculate every tenant, run it once per tenant, in a transaction of each.
 
 The totals table is locked as a whole, as [Totals](Totals#writing) says: the writes of every tenant share the lock. A recalculation, or the first write of a tenant without totals, pauses the writes of the register in every tenant while it runs.
+
+## Codes given by the library
+
+A catalog with [autonumbering](Catalogs#autonumbering) numbers every tenant apart. The greatest code is read among the rows of the tenant alone, which the policy leaves to the session, so two tenants give one and the same code: `00000000001` in each.
+
+The lock a numbered write takes is that of the series in the tenant: the tenant of the transaction is a part of its key. A tenant does not wait for the numbering of another.
+
+## Predefined elements
+
+A [predefined element](Catalogs#predefined-elements) is a row of a tenant like any other: the policy keeps the rows of the tenants apart, and no row can be one for all of them. `EnsureCreatedAsync` writes none in a store that keeps tenants, whatever the catalogs declare: its connection holds no tenant. The application writes them in the transaction of a tenant, when it creates the tenant:
+
+```csharp
+// In the transaction of the new tenant, its setting set on the connection.
+await using var session = await store.OpenSessionAsync(connection, transaction);
+await session.WritePredefinedAsync();
+```
+
+- Every tenant has the predefined elements of its own, with ids of their own where a declaration gives none, and a tenant created later numbers its codes [apart](#codes-given-by-the-library) too.
+- `GetPredefinedAsync(name)` answers the element of the tenant of the transaction, and null until that tenant has written it.
+- The lock a write of the predefined elements takes is that of the catalog in the tenant: the tenant is a part of its key, and a tenant does not wait for the predefined write of another.
+- Without a transaction `WritePredefinedAsync` and `GetPredefinedAsync` are refused as every other read and write is, before the database is touched.
 
 ## What to watch for
 
