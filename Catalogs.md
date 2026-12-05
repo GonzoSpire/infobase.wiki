@@ -260,10 +260,10 @@ A mark changes the version of everything it reaches: an element under a marked g
 | `GetAsync(id)` | The element with the id, or null |
 | `FindByCodeAsync(code, owner?, parent?)` | The first element with the code, in the order of the catalog, or null |
 | `FindByDescriptionAsync(description)` | The first element with the description, or null: a description is not checked for uniqueness |
-| `SelectAsync(condition)` | Every element that matches a condition, as [Conditions](Conditions) translates one |
-| `SelectByParentAsync(parent?, condition?)` | The elements and groups directly under a parent that match the condition; without a parent, those of the root |
-| `SelectByOwnerAsync(owner, condition?)` | The elements and groups of one owner that match the condition |
-| `SelectInHierarchyAsync(parent?, condition?)` | Everything under a parent, on every level and without the parent itself, that matches the condition; without a parent, everything in the catalog |
+| `SelectAsync(condition, offset, limit)` | Every element that matches a condition, as [Conditions](Conditions) translates one; [a page](#pages) of them when an offset or a limit is given |
+| `SelectByParentAsync(parent?, condition?, offset, limit)` | The elements and groups directly under a parent that match the condition; without a parent, those of the root. A page of them when an offset or a limit is given |
+| `SelectByOwnerAsync(owner, condition?, offset, limit)` | The elements and groups of one owner that match the condition. A page of them when an offset or a limit is given |
+| `SelectInHierarchyAsync(parent?, condition?, offset, limit)` | Everything under a parent, on every level and without the parent itself, that matches the condition; without a parent, everything in the catalog. A page of them when an offset or a limit is given |
 
 ```csharp
 var pcs = await session.FindByCodeAsync<Unit>("00001", owner: lens.Id);
@@ -271,6 +271,7 @@ var sameCodeUnderAnotherParent = await session.FindByCodeAsync<Job>("SAME-001", 
 var children = await session.SelectByParentAsync<Nomenclature>(lenses.Id);
 var tree = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id, x => !x.IsGroup);
 var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);
+var page = await session.SelectAsync<Nomenclature>(offset: 40, limit: 20);
 ```
 
 - Every reader answers the version with the element.
@@ -281,7 +282,42 @@ var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Paren
 - `SelectByParentAsync` and `SelectInHierarchyAsync` need a hierarchical catalog: "is not hierarchical". `SelectByOwnerAsync` needs an owned one: "has no owner".
 - A class that is not a catalog of the store: "is not a catalog of this store".
 - A cycle made without the library, which its own writes refuse, does not hang `SelectInHierarchyAsync`: the traversal is cut where an element would come back, and each element appears once.
-- There is no paging: a condition narrows the rows.
+- The four readers that answer several rows take an offset and a limit after the condition: [pages](#pages).
+
+### Pages
+
+`SelectAsync`, `SelectByParentAsync`, `SelectByOwnerAsync` and `SelectInHierarchyAsync` answer a page of their rows: `offset` rows are left out, and at most `limit` are answered. Both come after the condition, and both are optional: without a limit every row is answered from the offset, and an offset of zero, the default, leaves none out.
+
+```csharp
+// The first two pages of 20 rows each.
+var first = await session.SelectAsync<Nomenclature>(offset: 0, limit: 20);
+var second = await session.SelectAsync<Nomenclature>(offset: 20, limit: 20);
+
+// Every row from the 40th on, and the first 20.
+var rest = await session.SelectAsync<Nomenclature>(offset: 40);
+var head = await session.SelectAsync<Nomenclature>(limit: 20);
+
+// The condition comes first: the offset counts the rows that match it.
+var services = await session.SelectAsync<Nomenclature>(x => x.Service, offset: 40, limit: 20);
+```
+
+A page of 20 countries from the 40th:
+
+```sql
+SELECT "id", "description", "deletion_mark", ("xmin"::text)::bigint AS "version"
+FROM "cat"."countries"
+ORDER BY "description", "id"
+LIMIT @p0
+OFFSET @p1
+```
+
+- The page is cut from the rows of the reader in its order: the order of the catalog for three of them, and the depth-first order of the tree for `SelectInHierarchyAsync`. The condition comes first: the offset counts the rows that match it, not the rows of the catalog.
+- A clause stands for what is given alone: a reader without an offset or a limit is the statement it was, the first page carries no `OFFSET`, and a page with a limit alone is `LIMIT` alone.
+- No reader counts the rows. A last page is one with fewer rows than its limit; to know whether another page follows, ask for one row more than is shown. A page from past the last row is empty, and so is one with a limit of zero.
+- A page is a place in the order of the catalog, not a set of elements. An element written before that place between two pages makes a row repeat on the page read next, and one deleted there loses a row. The pages read in one transaction of the `RepeatableRead` isolation level see one snapshot, as PostgreSQL keeps one for a whole transaction; read one after the other without such a transaction, they see the data as it stands when each of them is read.
+- In a hierarchy the page is cut from the rows the traversal answers, by the path of the tree, so a child can come without the parent that precedes it. The traversal goes through the whole tree all the same: the limit leaves rows out of the answer, not out of the walk.
+- A negative offset or a negative limit is refused before the database is touched: `ArgumentOutOfRangeException`, "The offset of a page cannot be negative." or "The limit of a page cannot be negative."
+- Every page answers the version with its elements.
 
 ## Storage
 
@@ -312,4 +348,4 @@ A condition of a catalog is a typed lambda over the element, translated as a con
 
 ## What is not here
 
-No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write, and no paging. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No predefined elements, no tabular sections, no autonumbering of codes, no numeric code and no fixed length, one owner at most, one element per write. A page is asked by an offset and a limit alone: the readers do not go on from the last element read, and none of them counts the rows. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.

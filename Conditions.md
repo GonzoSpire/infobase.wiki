@@ -129,7 +129,7 @@ A `grouping` names the dimensions the rows are grouped by. It is a lambda over t
 
 ## A condition of a catalog
 
-`SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too. `SelectByParentAsync`, `SelectByOwnerAsync` and `SelectInHierarchyAsync` take one as well, after the parent or the owner: it is appended to their own `WHERE` with `AND`, and it selects the rows that are answered.
+`SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too. `SelectByParentAsync`, `SelectByOwnerAsync` and `SelectInHierarchyAsync` take one as well, after the parent or the owner: it is appended to their own `WHERE` with `AND`, and it selects the rows that are answered. The offset and the limit of a page come after the condition: [pages](Catalogs#pages).
 
 ```csharp
 var services = await session.SelectAsync<Nomenclature>(x => x.Service && x.Parent == lenses.Id);

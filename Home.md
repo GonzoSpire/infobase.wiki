@@ -16,7 +16,7 @@ Today the library holds the registers and the catalogs, and a store can keep ten
 | [Time and periodicity](Time-and-Periodicity) | Periods and their rounding, moments and boundaries, the time zone of the store |
 | [Conditions](Conditions) | The typed lambdas of a virtual table: the condition, the having and the grouping, and the SQL they become |
 | [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
-| [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes and their series, the version of an element, and how elements are written, marked, deleted and read |
+| [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes and their series, the version of an element, and how elements are written, marked, deleted, read and paged |
 | [Storage](Storage) | The schemas, the tables, the columns and the creation script |
 | [Tenants](Tenants) | How a store keeps tenants: the column of the tenant, the setting of the transaction, a session over the connection of the application, the row-level security |
 
@@ -50,6 +50,8 @@ The README, this wiki and the code use one vocabulary.
 | code series | The scope in which the codes of a catalog are unique: the whole catalog, the owner or the parent. `None`: they are not checked. |
 | deletion mark | `DeletionMark` of an element, set and cleared by `SetDeletionMarkAsync`, which reaches everything under an element and the elements of the catalogs owned by it and by everything under it. A marked element is read like any other. |
 | version | `Version` of an element: what tells the element as it was read from the same element changed since. It is read with the element, set by an insert and an update, and required by an update: a write refuses an element whose stored row is of another version, as the optimistic lock of 1C:Enterprise does. |
+| page | The rows a reader of a catalog answers when an offset or a limit is given: at most `limit` elements and groups from the `offset`-th on, in the order of the catalog and after the condition. A page is a place in that order, not a set of elements: an element written before the place shifts the rows of the page read next. No reader counts the rows. |
+| offset, limit | The two numbers a page is asked by. The offset says how many rows are left out before the first one answered, zero by default; the limit says how many are answered at most, and null, the default, answers every row. |
 | record set | `RegisterSet<T>`: the records of one register written in one call, like a record set of 1C:Enterprise. |
 | recorder | The `Guid` that owns the records of a register subordinate to it: the document that wrote them. |
 | dimension | A part of the key of a record. The virtual tables group by all the dimensions, or by those of a grouping. |
