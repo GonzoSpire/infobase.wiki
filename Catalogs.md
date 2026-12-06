@@ -126,9 +126,10 @@ The version of an element is the number of the transaction that wrote its row la
 - It has `[Catalog]` and inherits `CatalogElement`. A class with `[Catalog]` and a register attribute is neither: a class is one of them.
 - It is a non-abstract class with a public parameterless constructor.
 - Its name matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters. It names the table `cat.<name>`, its constraint `pk_<name>` and its indexes `ix_<name>_parent`, `ix_<name>_owner`, `ux_<name>_code` and `ux_<name>_predef`, and PostgreSQL cuts an identifier at 63 bytes.
-- A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of [a field of a record](Registers#the-fields), an enumeration among them.
+- A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of [a field of a record](Registers#the-fields), an enumeration and a reference among them.
 - The column of a requisite is neither a standard column nor `path`, `visited` or `trail`: the reader of a hierarchy selects every column of the catalog into a recursive query and gives these names to columns of its own, and PostgreSQL refuses two columns of one name there.
 - The owner named by `Owner` is a catalog of the store. A catalog is not owned in a circle.
+- A reference of a requisite names a catalog of the store: [references](#references).
 - A catalog and a register may share a name: they live in two schemas. Two catalogs may not.
 - A predefined element is declared by a public static property marked `[Predefined]`, which answers an element of the class, never null. `Parent` and `Owner` of the attribute name another declaration, of the same catalog or of the catalog that owns this one: [predefined elements](#predefined-elements).
 
@@ -175,6 +176,7 @@ The model:
 
 - the same element class twice: "is registered more than once". The same name twice: "is used by more than one element class".
 - an owner that is not a catalog of the store: "is not a catalog of this store".
+- a reference of a requisite that names a class which is not a catalog of the store: "is not a catalog of this store".
 - an owner that is owned in a circle: "in a circle".
 - a declaration that names an owner which is not a predefined element of the catalog that owns its own: "has the owner 'Truck', which is not a predefined element of the catalog 'countries'".
 
@@ -238,6 +240,7 @@ The library checks the parent and the owner inside the statement: when one of th
 - On an update, the element is stored: "is not stored in the catalog 'countries'"; and it is still of the version it was read with: "was changed by another session since it was read: read it again and repeat the change".
 - On an update, the kind does not change: "the kind of a stored element cannot change".
 - On an update in an owned catalog with a hierarchy, nothing of another owner is under the element when its owner would change: "cannot change: elements or groups under it have another owner. Move what is under it out of it first". What is under a parent has the owner of the parent, and 1C:Enterprise does not carry a new owner down to what is under it: the library keeps what is under it out of another owner instead.
+- Where the store checks references, a requisite which is a reference names a stored element of its catalog: "names the element '…' of the catalog 'currencies', which is not stored". The empty reference and a NULL pass: [references](#references).
 
 An insert under a group of `nomenclature` is one statement, and it answers the version of the new row:
 
@@ -300,7 +303,7 @@ A predefined element is never marked, and neither is an element whose mark would
 - In a hierarchy, an element with elements or groups under it is not deleted: "has elements or groups under it and cannot be deleted". One with nothing under it is, an empty group too. A marked element is deleted like any other.
 - An owner takes the elements of its owned catalogs with it, and of those they own: a nomenclature takes its units, and a unit takes its packages. They go first, the deepest catalog first, then the owner.
 - An element that is not stored is refused: "is not stored", and one that is no longer of the version given: "was changed by another session since it was read".
-- What refers to the element elsewhere is not looked at: a dimension of a register or a requisite of another element is a `Guid`, and it stays as it was.
+- What refers to the element through a reference is not looked at, as a delete from code does not look in 1C:Enterprise: a dimension of a register or a requisite of another element keeps the id, and it still answers. Ask `UsedByAsync` what refers to an element where a delete should be refused: [references](#references).
 - A predefined element is never deleted, and neither is an element that owns one, in any catalog of the chain of its owners: the cascade would take it along: [predefined elements](#predefined-elements).
 
 ### Moving
@@ -388,7 +391,7 @@ catch (CatalogWriteException error)
 
 ### The elements of a set do not refer to one another
 
-The parent of an element of a set is stored before the set is written, on an insert and on an update: a group and the elements under it are two calls. A file is loaded by one call per level of its hierarchy, as the id of each group is set on its object by the call that writes it.
+The parent of an element of a set is stored before the set is written, on an insert and on an update: a group and the elements under it are two calls. A file is loaded by one call per level of its hierarchy, as the id of each group is set on its object by the call that writes it. The same holds for a reference: an element that a reference of the set names is stored before the set is, and a reference to an element of the same set refuses the set, where the store checks references: [references](#references).
 
 ### What refuses a set before the database is touched
 
@@ -576,7 +579,7 @@ var front = await session.GetPredefinedAsync<Wheel>(nameof(Wheel.Front));
 
 - **The declaration.** The property is read once, when the store is built, and it is never written itself: every write stores a copy of what it answered. `Parent` and `Owner` of the attribute name another declaration, of the same catalog or of the catalog that owns this one. Without them the `Parent` and the `Owner` of the element are ids of stored elements, as for any insert; given both ways, by a name and by an id, a declaration is refused. `DeletionMark` of the declared object counts for nothing, as on an insert.
 - **The name is the identity.** A write reads the names that are stored and writes a declaration when its name is absent. An `Id` the declaration gives is the id of its row; without one, every write gives a new one. A declaration changes nothing of an element that is stored, not its code, its description, its requisites, its parent or its owner, which a user may change as in 1C:Enterprise.
-- **What goes first.** A predefined parent is stored before the elements declared under it, and a catalog before the catalogs it owns, whose declarations name their owners. Each level is one statement, that of a set, with the checks of a set: one refused element refuses its level and throws `CatalogWriteException`, which names it.
+- **What goes first.** A predefined parent is stored before the elements declared under it, and a catalog before the catalogs it owns, whose declarations name their owners. Each level is one statement, that of a set, with the checks of a set: one refused element refuses its level and throws `CatalogWriteException`, which names it. A declaration whose requisite is a reference is checked as any element is, where the store checks references; the catalogs are ordered by their owners alone, so a declaration that refers to a predefined element of a catalog written after it, or of the same level, is refused with its sentence. The catalog it refers to is declared first: [references](#references).
 - **When it is written.** `EnsureCreatedAsync` writes the predefined elements that are absent right after the script, and `session.WritePredefinedAsync()` writes them at any time: a write finds nothing to do when they are all stored. Nothing happens at all when no catalog declares any. In a store that keeps tenants the rows belong to a tenant, and the application calls `WritePredefinedAsync` in the transaction of a tenant when it creates it: [Tenants](Tenants).
 - **The lock.** The write takes an advisory lock of the transaction on the catalog before it reads the names stored, so that two sessions that write the same elements wait for one another and the second writes nothing. The lock lives until the transaction ends, as the lock of a code series does.
 - **A code.** An element declared with a code is written with it, and one declared without a code gets the next one of its code series in a catalog with [autonumbering](#autonumbering), by a numbered write. A declared code that is stored already refuses the element, as it refuses an insert.
@@ -633,6 +636,7 @@ ORDER BY "predefined"
 | `SelectByParentAsync(parent?, condition?, offset, limit)` | The elements and groups directly under a parent that match the condition; without a parent, those of the root. A page of them when an offset or a limit is given |
 | `SelectByOwnerAsync(owner, condition?, offset, limit)` | The elements and groups of one owner that match the condition. A page of them when an offset or a limit is given |
 | `SelectInHierarchyAsync(parent?, condition?, offset, limit)` | Everything under a parent, on every level and without the parent itself, that matches the condition; without a parent, everything in the catalog. A page of them when an offset or a limit is given |
+| `UsedByAsync(id)` | What refers to an element: one `ElementUse` for every field of a register or of a catalog that holds its id in a reference, with the number of rows: [references](#references) |
 
 ```csharp
 var pcs = await session.FindByCodeAsync<Unit>("00001", owner: lens.Id);
@@ -652,6 +656,7 @@ var page = await session.SelectAsync<Nomenclature>(offset: 40, limit: 20);
 - A class that is not a catalog of the store: "is not a catalog of this store".
 - A cycle made without the library, which its own writes refuse, does not hang `SelectInHierarchyAsync`: the traversal is cut where an element would come back, and each element appears once.
 - The four readers that answer several rows take an offset and a limit after the condition: [pages](#pages).
+- A query composes the parts a reader takes, call by call: conditions, an order and a page: [queries](Queries). The children of a parent are a condition of it, `Where(x => x.Parent == lenses.Id)`, and `SelectInHierarchyAsync` stays the reader of a tree.
 
 ### Pages
 
@@ -682,7 +687,7 @@ OFFSET @p1
 
 - The page is cut from the rows of the reader in its order: the order of the catalog for three of them, and the depth-first order of the tree for `SelectInHierarchyAsync`. The condition comes first: the offset counts the rows that match it, not the rows of the catalog.
 - A clause stands for what is given alone: a reader without an offset or a limit is the statement it was, the first page carries no `OFFSET`, and a page with a limit alone is `LIMIT` alone.
-- No reader counts the rows. A last page is one with fewer rows than its limit; to know whether another page follows, ask for one row more than is shown. A page from past the last row is empty, and so is one with a limit of zero.
+- No reader counts the rows; a query does, by `CountAsync`: [queries](Queries). From a reader, a last page is one with fewer rows than its limit; to know whether another page follows, ask for one row more than is shown. A page from past the last row is empty, and so is one with a limit of zero.
 - A page is a place in the order of the catalog, not a set of elements. An element written before that place between two pages makes a row repeat on the page read next, and one deleted there loses a row. The pages read in one transaction of the `RepeatableRead` isolation level see one snapshot, as PostgreSQL keeps one for a whole transaction; read one after the other without such a transaction, they see the data as it stands when each of them is read.
 - In a hierarchy the page is cut from the rows the traversal answers, by the path of the tree, so a child can come without the parent that precedes it. The traversal goes through the whole tree all the same: the limit leaves rows out of the answer, not out of the walk.
 - A negative offset or a negative limit is refused before the database is touched: `ArgumentOutOfRangeException`, "The offset of a page cannot be negative." or "The limit of a page cannot be negative."
@@ -710,7 +715,7 @@ CREATE INDEX IF NOT EXISTS "ix_nomenclature_parent" ON "cat"."nomenclature" ("pa
 CREATE UNIQUE INDEX IF NOT EXISTS "ux_nomenclature_code" ON "cat"."nomenclature" ("code") NULLS NOT DISTINCT WHERE "code" IS NOT NULL;
 ```
 
-No column stores the version of an element: the readers answer the system column `xmin` of the row. Nothing stands for the [autonumbering](#autonumbering) either: the next number is read from the codes stored. The column `predefined` stands on every table, empty where the catalog declares no predefined element, and a catalog that declares some gets one index more, `ux_<name>_predef`, unique on the rows that have a name:
+No column stores the version of an element: the readers answer the system column `xmin` of the row. Nothing stands for the [autonumbering](#autonumbering) either: the next number is read from the codes stored. Nor for a [reference](#references): its column is a `uuid`, as that of a `Guid`, and no index stands on it. The column `predefined` stands on every table, empty where the catalog declares no predefined element, and a catalog that declares some gets one index more, `ux_<name>_predef`, unique on the rows that have a name:
 
 ```sql
 CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_predef" ON "cat"."currencies" ("predefined") WHERE "predefined" IS NOT NULL;
@@ -720,6 +725,131 @@ CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_predef" ON "cat"."currencies" (
 
 A condition of a catalog is a typed lambda over the element, translated as a condition of a register is: [Conditions](Conditions). The standard attributes the catalog stores and the requisites are its fields; one the catalog does not store is refused: "'Code' is not a stored field of the catalog 'countries' and cannot be used in its condition." `Version` is not a field either: it is no column of the table. Nor is `CodePrefix`: it is read by an insert alone. `Predefined` is a field in a catalog that declares predefined elements, `x => x.Predefined != null` and `x => x.Predefined == "Usd"`, and is refused in one that declares none, as the statements of that catalog do not name the column.
 
+## References
+
+A dimension of a register and a requisite of an element can be a reference to an element of a catalog. Its type is `Ref<TElement>`, with the element class of that catalog: as the type of an attribute in 1C:Enterprise is the reference to a catalog, the type here says which catalog a field names, and the library reads it when the store is built. The column is a `uuid`, the id of the element, and no index stands on it. A resource cannot be a reference, since a resource is summed. The parent and the owner of an element are not references: the library always checks them, and no setting turns that off.
+
+```csharp
+using Infobase;
+using Infobase.Catalogs;
+using Infobase.Registers;
+
+// Discounts per nomenclature, for a day: a dimension which is a reference, and a nullable requisite which is one.
+[InformationRegister("discounts", Periodicity = RegisterPeriodicity.Day)]
+public sealed class Discount : InformationRecord
+{
+    [Dimension] public Ref<Nomenclature> Nomenclature { get; set; }
+    [Resource] public decimal Percent { get; set; }
+    [Requisite] public Ref<Currency>? Currency { get; set; }
+}
+
+// A deal of a partner in a currency: requisites which are references.
+[Catalog("deals", CodeLength = 5)]
+public sealed class Deal : CatalogElement
+{
+    [Requisite] public Ref<Partner> Partner { get; set; }
+    [Requisite] public Ref<Currency>? Currency { get; set; }
+}
+
+// Goods on hand per partner: an accumulation register whose dimension is a reference.
+[AccumulationRegister("partner_stock", TotalsPeriodicity = RegisterPeriodicity.Day)]
+public sealed class PartnerStockMovement : AccumulationRecord
+{
+    [Dimension] public Ref<Partner> Partner { get; set; }
+    [Resource] public decimal Quantity { get; set; }
+}
+```
+
+The catalog a reference names has to be in the store, by `Catalog<T>()` or `CatalogFrom`. A store whose reference names a class that is not a catalog of it is not built: "The reference of the dimension 'Nomenclature' of the register 'discounts' is to '…', which is not a catalog of this store. Add it with Catalog<T>() or CatalogFrom()."
+
+**The value.** `Ref<TElement>` holds the id and nothing else. It comes from a `Guid` and from an element, and two references are equal when their ids are:
+
+```csharp
+var partner = new Partner { Code = "000000001", Description = "Acme" };
+await session.InsertAsync(partner);
+var dollar = await session.GetPredefinedAsync<Currency>(nameof(Currency.Usd));
+
+var deal = new Deal { Code = "00001", Description = "Big", Partner = partner, Currency = dollar };
+// deal.Partner holds partner.Id, and deal.Currency holds dollar.Id.
+await session.InsertAsync(deal);
+
+await session.WriteAsync(new RegisterSet<Discount> { Records = { new Discount { Period = day, Nomenclature = lens, Percent = 10m } } });
+// The record is stored with lens.Id, and it comes back as a Ref<Nomenclature> which holds that id.
+```
+
+`Ref<Partner>.Empty` is the empty reference, which a `Guid.Empty` gives too, and the conversion of an element which is null. The empty reference and a NULL name no element: they pass the check, and nothing refers through them.
+
+**The check on a write.** The check is a setting of the store, and it is off by default. With it off a reference is a `Guid` to the library: no statement changes, and a write stores any id.
+
+```csharp
+await using var store = new InfobaseStore(options => options
+    .WithConnectionString(connectionString)
+    .WithReferenceChecks()
+    .Register<Discount>()
+    .Register<PartnerStockMovement>()
+    .Catalog<Nomenclature>()
+    .Catalog<Partner>()
+    .Catalog<Currency>()
+    .Catalog<Deal>());
+```
+
+With the check on, a write is refused when a reference names an element that is not stored:
+
+- **A record set** is refused before anything is written, with `InvalidOperationException`, so the records the write would replace and the totals of the register stay as they were, in the transaction of the application too: "Nothing was written to the register 'discounts': the dimension 'Nomenclature' of its records names the element '…' of the catalog 'nomenclature', which is not stored." Several elements are named in one sentence, in order, and past the tenth the sentence counts the rest. Every field of the set which is a reference is read in one statement, with the ids the records hold:
+
+```sql
+SELECT DISTINCT "source"."id"
+FROM unnest(@p0) AS "source" ("id")
+WHERE NOT EXISTS (SELECT 1 FROM "cat"."nomenclature" "stored" WHERE "stored"."id" = "source"."id")
+```
+
+  A field whose references are all empty or NULL reads nothing.
+- **An element** is refused by its insert and by its update, as by a missing parent: the statement answers no row, the database is asked which check failed, and the session throws `InvalidOperationException`: "The requisite 'Partner' of the element '…' names the element '…' of the catalog 'partners', which is not stored." The check stands in the statement next to those of the parent and the owner:
+
+```sql
+INSERT INTO "cat"."deals" ("id", "code", "description", "deletion_mark", "partner", "currency")
+SELECT @p0, @p1, @p2, false, @p3, @p4
+WHERE (@p3::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (SELECT 1 FROM "cat"."partners" WHERE "id" = @p3::uuid))
+  AND (@p4::uuid IS NULL OR @p4::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR EXISTS (SELECT 1 FROM "cat"."currencies" WHERE "id" = @p4::uuid))
+RETURNING ("xmin"::text)::bigint
+```
+
+  A parameter is cast to an id because a parameter whose value is NULL has no type of its own for PostgreSQL.
+- **A set of elements** carries the check of every reference in its `"ok"`, as it carries the checks of the parent: the set is refused as a whole, the transaction of the caller stays usable, and `CatalogWriteException` names the elements with the same sentence.
+- **The elements of a set do not refer to one another**: a reference to an element of the same set is refused, as a parent of the set is.
+- **A predefined element** is written by the statement of a set, and its references are checked there too: [what goes first](#predefined-elements).
+
+**What refers to an element.** `UsedByAsync<TElement>(id)` answers what refers to an element: an `ElementUse` for every field of a register and of a catalog which is a reference to that catalog and holds the id, with how many records or elements. It answers with the check on or off.
+
+```csharp
+var uses = await session.UsedByAsync<Partner>(partner.Id);
+// With two movements and two deals of the partner:
+// { IsRegister = true,  Name = "partner_stock", Field = "Partner", Count = 2 },
+// { IsRegister = false, Name = "deals",        Field = "Partner", Count = 2 }
+```
+
+```sql
+SELECT "use"."is_register", "use"."name", "use"."field", "use"."count"
+FROM (
+    SELECT true AS "is_register", 'partner_stock' AS "name", 'Partner' AS "field", count(*) AS "count"
+    FROM "reg"."partner_stock" "stored" WHERE "stored"."partner" = @p0
+    UNION ALL
+    SELECT false AS "is_register", 'deals' AS "name", 'Partner' AS "field", count(*) AS "count"
+    FROM "cat"."deals" "stored" WHERE "stored"."partner" = @p0
+) AS "use"
+WHERE @p0 <> '00000000-0000-0000-0000-000000000000'::uuid AND "use"."count" > 0
+ORDER BY "use"."name", "use"."is_register", "use"."field"
+```
+
+- `Name` is the name of the register or of the catalog as its attribute gives it, `Field` the name of the property, and `Count` the number of rows which hold the id. The uses come in the order of their names.
+- A field which holds no row with the id is left out. The empty reference is referred to by nothing: the list is empty.
+- In a store that keeps tenants the policy of every table leaves the rows of other tenants out: a tenant finds what refers to the element in its own rows alone.
+- No index stands on a column which holds a reference: the statement reads every table which has one, as a condition over a reference does.
+
+**A delete.** `DeleteAsync` does not look at what refers to an element, as a delete from code does not in 1C:Enterprise: the references to a deleted element stay, and `UsedByAsync` still answers them. Where the application wants a delete to be refused, it asks `UsedByAsync` first.
+
+**A condition over a reference** compares it with a `Guid`, with an element or with a reference, and it becomes the SQL of a condition over a `Guid`: [Conditions](Conditions#references).
+
 ## What is not here
 
-No tabular sections, no numeric code and no fixed length, one owner at most. The predefined elements are written where they are absent and never updated from their declaration, they have one description and no synonym in several languages, and a declaration removed from the class leaves its row: [predefined elements](#predefined-elements). The autonumbering numbers on an insert alone: an update never gives a code, and there is no postfix and no numbering by period. The elements of a set do not refer to one another: a group is written before what goes under it. One element is moved per call: no call moves a set of elements to one parent, and `UpdateManyAsync` moves a set whose elements were read. A page is asked by an offset and a limit alone: the readers do not go on from the last element read, and none of them counts the rows. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No tabular sections, no numeric code and no fixed length, one owner at most. The predefined elements are written where they are absent and never updated from their declaration, they have one description and no synonym in several languages, and a declaration removed from the class leaves its row: [predefined elements](#predefined-elements). The autonumbering numbers on an insert alone: an update never gives a code, and there is no postfix and no numbering by period. The elements of a set do not refer to one another: a group is written before what goes under it. One element is moved per call: no call moves a set of elements to one parent, and `UpdateManyAsync` moves a set whose elements were read. A page is asked by an offset and a limit alone: neither a reader nor a query goes on from the last element read, and no reader counts the rows, which a query does. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. A reference is checked on a write alone, and where the store is told to: no index stands on its column, a delete does not look at what refers to an element, a property of the type `Guid` is never checked, and the write of the predefined elements orders the catalogs by their owners alone. The serialization of a reference is the application's. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.

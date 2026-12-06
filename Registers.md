@@ -92,6 +92,8 @@ A field can be a `Guid`, a `string`, a `bool`, a `short`, an `int`, a `long`, a 
 
 A field can also be of an enumeration type, nullable or not. It is stored as its underlying integer: the enumeration has to be over a `short`, an `int` or a `long`, and its column is a `smallint`, an `integer` or a `bigint`. When a record or an element is read, the member comes back from the integer, and a condition compares the field with a member of the enumeration, as it compares `Movement` with `MovementType.Income`. An enumeration can be a dimension or a requisite; a resource it cannot be, as [the rules](#the-rules) say.
 
+A dimension or a requisite can also be a reference to an element of a catalog. Its type is `Ref<TElement>`, with the element class of a catalog of the store, and its column is a `uuid`, the id of the element. When a record is read, the id comes back as a reference, and a condition compares the field with a `Guid`, with an element or with a reference. A resource cannot be a reference. What a store does with them is in [References](Catalogs#references): it can refuse a write whose reference names no stored element.
+
 The columns of a table go by kind, not by declaration: all the dimensions, then all the resources, then all the requisites. The order of declaration holds inside a group only.
 
 ## The rules
@@ -123,6 +125,7 @@ A field:
 | No other field of the class has the same column. | "more than one field with the column" |
 | Its type is one of the supported ones; an enumeration is over a `short`, an `int` or a `long`. | `NotSupportedException`: "is not supported for a field of a record or of an element" |
 | A resource is not of an enumeration type: a resource is summed, and the values of an enumeration are not amounts to add up. It can be a dimension or a requisite. | "of an enumeration type: a resource is summed" |
+| A resource is not of a reference type: a resource is summed, and a reference is not summed. It can be a dimension or a requisite. | "of a reference type: a resource is summed" |
 | A dimension of a register that keeps totals is not of a nullable type: the totals are kept per combination of dimensions. | "nullable dimension" |
 | A resource of a register that keeps totals adds up: it is a `short`, an `int`, a `long`, a `float`, a `double` or a `decimal`. | "needs numeric resources" |
 
@@ -134,6 +137,7 @@ The model of the store:
 | A name is used by one record class only. | "is used by more than one record class" |
 | Exactly one of a connection string and a data source is set. This check comes before any register is inspected. | "exactly one of a connection string or a data source" |
 | The totals table of a register, `<name>_totals`, is not the name of another register. | "is the name of the register" |
+| A reference of a field names a catalog of the store, registered with `Catalog<T>()` or `CatalogFrom`. | "is not a catalog of this store" |
 
 At run time, an operation that does not fit the register is refused with `InvalidOperationException`:
 
@@ -147,6 +151,7 @@ At run time, an operation that does not fit the register is refused with `Invali
 | A write of a register that keeps totals in a transaction of another isolation level than `ReadCommitted`. Nothing reaches the database. | "isolation level ReadCommitted" |
 | A set of an independent register with two records of one key. Nothing reaches the database. | "more than one record with the" |
 | A write of a record with a null in a dimension of a register with independent write mode, or of one that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
+| A write of a set whose reference names no stored element, in a store that checks references. Nothing is written. | "which is not stored" |
 
 ## Registering
 
@@ -166,7 +171,7 @@ await using var store = new InfobaseStore(options => options
 | `Register(Type recordType)` | The same, with a type that the application has at run time. |
 | `RegisterFrom(Assembly assembly)` | Adds every marked non-abstract class of an assembly, in the order of their full names. |
 
-The store does not connect when it is built: the connection string is first used by `EnsureCreatedAsync` or `OpenSessionAsync`. A data source given with `WithDataSource` stays open when the store is disposed; one built from a connection string closes with the store. `WithTenancy` is a setting of the store too: [Tenants](Tenants).
+The store does not connect when it is built: the connection string is first used by `EnsureCreatedAsync` or `OpenSessionAsync`. A data source given with `WithDataSource` stays open when the store is disposed; one built from a connection string closes with the store. `WithTenancy` is a setting of the store too: [Tenants](Tenants). `WithReferenceChecks` is one as well: [References](Catalogs#references).
 
 ## Reading the model
 
@@ -196,7 +201,7 @@ foreach (var definition in store.Model.Registers)
 | `TenantColumn` | The column of the tenant of the store, which every key starts with; null when the store keeps no tenants. |
 | `QuotedTableName`, `QuotedTotalsTableName` | The table quoted for SQL, for example `"reg"."prices"`; the totals table of a register that keeps them. |
 
-A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `SqlType`, the `IsNullable` and the `ClrType`.
+A `RegisterField` has the `Kind`, the `PropertyName`, the `ColumnName`, the `SqlType`, the `IsNullable` and the `ClrType`. It has a `Reference` when it is a reference: the element class of the catalog it names, or null.
 
 ## A custom column name
 

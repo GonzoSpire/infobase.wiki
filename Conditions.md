@@ -127,6 +127,29 @@ A `grouping` names the dimensions the rows are grouped by. It is a lambda over t
 - A `grouping` over a property that is not a dimension: `'Quantity' is not a dimension of the register 'stock': a virtual table is grouped by dimensions alone.`
 - A `grouping` that names a dimension twice.
 
+## References
+
+A field which is a [reference](Catalogs#references) to an element of a catalog, of the type `Ref<TElement>`, is a column like any other in a condition. It is compared with a `Guid`, with an element or with a reference, and the three become the same SQL, with the id as the parameter. A reference which is nullable is tested for NULL as any nullable field is.
+
+```csharp
+Ref<Nomenclature> reference = nomenclature;
+var byId = await session.SliceLastAsync<Discount>(date, x => x.Nomenclature == nomenclature);
+var byReference = await session.SliceLastAsync<Discount>(date, x => x.Nomenclature == reference);
+var byElement = await session.SliceLastAsync<Discount>(date, x => x.Nomenclature == lens);
+var ofSeveral = await session.SliceLastAsync<Discount>(date, x => ids.Contains(x.Nomenclature));
+var noCurrency = await session.SliceLastAsync<Discount>(date, x => x.Currency == null);
+```
+
+| The lambda | The SQL |
+|---|---|
+| `x => x.Nomenclature == nomenclature` | `AND ("nomenclature" = @p1)`, with the id as the parameter |
+| `x => x.Nomenclature == reference`, `x => x.Nomenclature == lens` | The same |
+| `x => ids.Contains(x.Nomenclature)`, with two references | `AND ("nomenclature" IN (@p1, @p2))` |
+| `x => x.Currency == null` | `AND ("currency" IS NULL)` |
+| `x => x.Currency == dollar` | `AND ("currency" = @p1)` |
+
+`ids.Contains(x.Nomenclature)` takes a collection of references, `Ref<Nomenclature>[]`, which a `Guid` converts into. A collection of `Guid` does not compile against a reference: a reference does not convert into a `Guid`.
+
 ## A condition of a catalog
 
 `SelectAsync<T>` of a catalog takes the same lambda, over the fields of the element: the standard attributes the catalog stores and its requisites. It is translated the same way, and what is rejected above is rejected there too. `SelectByParentAsync`, `SelectByOwnerAsync` and `SelectInHierarchyAsync` take one as well, after the parent or the owner: it is appended to their own `WHERE` with `AND`, and it selects the rows that are answered. The offset and the limit of a page come after the condition: [pages](Catalogs#pages).
@@ -144,5 +167,7 @@ var elements = await session.SelectInHierarchyAsync<Nomenclature>(lenses.Id, x =
 - The parameters of the reader come first and those of the condition after them: the owner, or the parent when there is one, is `@p0`.
 - In a hierarchy the condition stands on the result of the traversal: an element is answered under a parent that does not match it.
 - The messages speak of the element and the catalog, where those of a register speak of the record: `The element itself is not a condition: compare its fields, like x => x.Description == name.`
+
+`Where` of a query takes the same lambdas, one condition per call, and joins them by `AND`: [queries](Queries). The keys of its order are not conditions: a key is a stored field of the element alone, `x => x.Code`, and one the catalog does not store is refused with "and cannot be used in its order".
 
 The rest of the catalogs is on [Catalogs](Catalogs).

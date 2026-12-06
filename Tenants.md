@@ -178,6 +178,10 @@ await session.WritePredefinedAsync();
 - The lock a write of the predefined elements takes is that of the catalog in the tenant: the tenant is a part of its key, and a tenant does not wait for the predefined write of another.
 - Without a transaction `WritePredefinedAsync` and `GetPredefinedAsync` are refused as every other read and write is, before the database is touched.
 
+## References
+
+A [reference](Catalogs#references) is checked among the rows of the tenant of the transaction: the policy leaves the elements of other tenants out, so a reference to an element of another tenant is refused as one to an element that is not stored. `UsedByAsync` answers what refers to an element in the rows of the tenant alone.
+
 ## What to watch for
 
 - **Set the setting on the transaction.** `set_config` with `true` makes it last for the transaction alone. A setting of the session outlives it on a pooled connection.

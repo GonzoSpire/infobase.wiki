@@ -4,7 +4,7 @@ Infobase is the kernel of a business application on .NET and PostgreSQL, with th
 
 This wiki is the reference: what every object is, what every method answers and which rules it follows. The [README](https://github.com/GonzoSpire/infobase) is the overview, with the installation and the quick start.
 
-Today the library holds the registers and the catalogs, and a store can keep tenants. Documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
+Today the library holds the registers and the catalogs, the references to their elements, queries over the elements of a catalog, and a store can keep tenants. Documents are on the [roadmap](https://github.com/GonzoSpire/infobase#roadmap), and nothing of them is in the code yet.
 
 ## The pages
 
@@ -16,7 +16,8 @@ Today the library holds the registers and the catalogs, and a store can keep ten
 | [Time and periodicity](Time-and-Periodicity) | Periods and their rounding, moments and boundaries, the time zone of the store |
 | [Conditions](Conditions) | The typed lambdas of a virtual table: the condition, the having and the grouping, and the SQL they become |
 | [Totals](Totals) | How a balance register keeps the balance of every interval: the table, the writes that correct it, the recalculation |
-| [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes, their series and the autonumbering, the version of an element, the predefined elements, and how elements are written, marked, deleted, read and paged |
+| [Catalogs](Catalogs) | How an element class is declared, the hierarchies and the owners, codes, their series and the autonumbering, the version of an element, the predefined elements, how elements are written, marked, deleted, read and paged, and the references to an element: the check on a write and what refers to it |
+| [Queries](Queries) | How a query composes conditions, an order and a page over the elements of a catalog, call by call, and answers its rows, its first element or its count |
 | [Storage](Storage) | The schemas, the tables, the columns and the creation script |
 | [Tenants](Tenants) | How a store keeps tenants: the column of the tenant, the setting of the transaction, a session over the connection of the application, the row-level security |
 
@@ -24,7 +25,7 @@ What the library does not have relative to the 1C:Enterprise platform is listed 
 
 ## Namespaces
 
-The store, the session, the SQL statement and `InfobaseTenancy` are in `Infobase`, and so is `[Requisite]`, which a record and an element share. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. Everything that belongs to the catalogs is in `Infobase.Catalogs`: the attributes, the base class of an element, the hierarchies, the code series and the description of a catalog. The model of the store is in `Infobase.Metadata`.
+The store, the session, the SQL statement and `InfobaseTenancy` are in `Infobase`, and so is `[Requisite]`, which a record and an element share. `Ref<TElement>`, the type of a reference, is in `Infobase` too, as `InfobaseQuery<T>`, the query over the elements of a catalog, is. Everything that belongs to the registers is in `Infobase.Registers`: the attributes, the base classes of a record, the record set, the moment, the periodicities and the description of a register. Everything that belongs to the catalogs is in `Infobase.Catalogs`: the attributes, the base class of an element, the hierarchies, the code series and the description of a catalog. The model of the store is in `Infobase.Metadata`.
 
 ```csharp
 using Infobase;
@@ -56,10 +57,12 @@ The README, this wiki and the code use one vocabulary.
 | declaration | The static property of an element class marked `[Predefined]`: the predefined element as an insert takes it, and the names of its parent and of its owner among the predefined elements. It is read once, when the store is built, and it is checked there as an insert checks an element. |
 | version | `Version` of an element: what tells the element as it was read from the same element changed since. It is read with the element, set by an insert and an update, and required by an update: a write refuses an element whose stored row is of another version, as the optimistic lock of 1C:Enterprise does. |
 | move | `MoveAsync`: the giving of another parent to an element of a hierarchical catalog, or of the root. The element alone is written, by its id, and everything under it goes with it without a write of its own, as in 1C:Enterprise: what is under it keeps its parent and the version of its row. |
-| set of elements | The elements of one catalog written, updated or deleted in one call, `InsertManyAsync`, `UpdateManyAsync` or `DeleteManyAsync`: one statement, and written as a whole. One element refused refuses the set, and nothing is written. The elements of a set do not refer to one another: the parent of an element of a set is stored before the set is written. |
+| set of elements | The elements of one catalog written, updated or deleted in one call, `InsertManyAsync`, `UpdateManyAsync` or `DeleteManyAsync`: one statement, and written as a whole. One element refused refuses the set, and nothing is written. The elements of a set do not refer to one another: the parent of an element of a set is stored before the set is written, and so is an element that a reference of the set names. |
 | refused element | An element of a set that fails a check, with the reason: the sentence the write of that element alone would be refused with. They are the `Refused` of the `CatalogWriteException` the set throws. |
-| page | The rows a reader of a catalog answers when an offset or a limit is given: at most `limit` elements and groups from the `offset`-th on, in the order of the catalog and after the condition. A page is a place in that order, not a set of elements: an element written before the place shifts the rows of the page read next. No reader counts the rows. |
+| page | The rows a reader or a query of a catalog answers when an offset or a limit is given: at most `limit` elements and groups from the `offset`-th on, in the order of the reader or of the query and after the conditions. A page is a place in that order, not a set of elements: an element written before the place shifts the rows of the page read next. No reader counts the rows; a query does, by `CountAsync`, whatever its order and its page. |
 | offset, limit | The two numbers a page is asked by. The offset says how many rows are left out before the first one answered, zero by default; the limit says how many are answered at most, and null, the default, answers every row. |
+| query | `InfobaseQuery<T>`, which `Query<T>()` of a session answers over the elements of a catalog: conditions, an order and a page, composed call by call, and each call answers a query of its own. A last call builds the statement and answers the rows, the first element or the count. Nothing is filtered by default: a marked element is answered like any other. The readers of a fixed shape, a hierarchy, an owner or a search by code, stand beside it. |
+| order | The keys a query sorts by, each a stored field of the element, from the smallest or from the greatest: `OrderBy` or `OrderByDescending`, then `ThenBy` or `ThenByDescending`. The `Id` of the element ends every order, so that no tie repeats or loses a row between two pages. A query which names no key answers in the order of the catalog. |
 | record set | `RegisterSet<T>`: the records of one register written in one call, like a record set of 1C:Enterprise. |
 | recorder | The `Guid` that owns the records of a register subordinate to it: the document that wrote them. |
 | dimension | A part of the key of a record. The virtual tables group by all the dimensions, or by those of a grouping. |
@@ -70,10 +73,10 @@ The README, this wiki and the code use one vocabulary.
 | movement | The income or the expense of a record of a balance register. |
 | balance, turnover | The sum of the incomes minus the expenses up to a moment; the income and the expense of a period, or the plain sum for a turnover register. |
 | slice | The last or the first record of a combination of dimensions. |
-| virtual table | A query of the library that aggregates records: a slice, the balances, the turnovers. |
+| virtual table | A read of the library that aggregates records: a slice, the balances, the turnovers. |
 | infobase | The data of one application together with the description of its objects, as 1C:Enterprise calls it. |
 | store, session, model | `InfobaseStore`, one for the application; `InfobaseSession`, one connection; `InfobaseModel`, the registers and the catalogs of the store. |
-| condition | The typed lambda of a virtual table or of a reader of a catalog, `Expression<Func<T, bool>>`. In a virtual table it selects the records before they are summed; in a catalog it selects the elements that are answered. |
+| condition | The typed lambda of a virtual table, of a reader of a catalog or of a query, `Expression<Func<T, bool>>`. In a virtual table it selects the records before they are summed; in a catalog it selects the elements that are answered. A query takes one condition per `Where`, and joins them by `AND`. |
 | grouping | The lambda that names the dimensions a virtual table groups by, `Expression<Func<T, object?>>`: a dimension, or an object of dimensions. Without one, all the dimensions. |
 | having | The typed lambda over the columns a virtual table answers. It selects the rows after they are summed. A having is not a condition. |
 | filter | The lambda of a record set, `RegisterSet<T>.Filter`. It deletes before the write. A filter is not a condition. |
@@ -81,3 +84,7 @@ The README, this wiki and the code use one vocabulary.
 | horizon | The latest start of an interval the totals of a register cover: the start of the interval after the current one. |
 | recalculation | `RecalculateTotalsAsync`: the totals of a register are built again from its movements. |
 | tenant | A part of a store that holds the rows of one customer of the application. On behalf of one tenant the rows of another are neither seen nor changed. |
+| reference | A field of a record class or of an element class whose type is `Ref<TElement>`, with the element class of a catalog of the store: it names an element of that catalog, by its id. A dimension and a requisite can be a reference, and a resource cannot. The parent and the owner of an element are not references: the library always checks them. |
+| empty reference | A reference that names no element: `Ref<TElement>.Empty`, which a `Guid.Empty` gives, and a NULL. It passes the check of references, and no element is referred to through it. |
+| check of references | The setting of the store, `WithReferenceChecks`: a write is refused when a reference names an element that is not stored. It is off by default. A delete never looks at what refers to an element. |
+| use | A field of a register or of a catalog that holds the id of an element: the element is used through it. `UsedByAsync` answers one use per field that holds the id of the element, with how many records or elements, as `FindByRef` does in 1C:Enterprise. |

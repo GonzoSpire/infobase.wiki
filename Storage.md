@@ -119,7 +119,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_predef" ON "cat"."currencies" (
 - In a catalog with groups the index takes the rows with a code alone, `WHERE "code" IS NOT NULL`. A group may have no code, and two groups without one would meet on the index otherwise. In the other catalogs the library refuses an empty code before the database, so no row is without one. An index that exists is not altered, as the script creates what is absent alone: on a store made before a group could have no code the index stays whole, and a second group without a code there is refused by it as a duplicate. The partial index is for a new store, as [tenants](Tenants) are.
 - `predefined` stands on every table of a catalog: the name of a [predefined element](Catalogs#predefined-elements), or NULL for every other row. A catalog that declares predefined elements gets the unique index `ux_<name>_predef` on the rows that have a name, with the tenant in front in a store that keeps them; a catalog that declares none gets no index, and its statements do not name the column. The script adds nothing to a table that exists: a catalog that gets predefined elements on a table made before the column is refused by `EnsureCreatedAsync`, `column "predefined" does not exist`, until the application adds it with `ALTER TABLE "cat"."<name>" ADD COLUMN "predefined" text;`. The index comes with the next run.
 - No column stores the version of an element. Every reader answers the system column `xmin` of the row as `("xmin"::text)::bigint`, an insert and an update answer it with `RETURNING`, and an update writes only while the row is of the version the element carries: [Catalogs](Catalogs#the-version-of-an-element).
-- There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements.
+- A requisite which is a [reference](Catalogs#references) is a `uuid` column, as a `Guid` is, with no index. A dimension of a register which is a reference is the same, and no index comes for it either: `ix_<name>_dims` stands on a periodic register with dimensions whatever their types.
+- There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements, and a reference is checked there where the store is told to check them.
 
 ## Names
 
@@ -146,8 +147,9 @@ PostgreSQL gives an identifier 63 bytes, and every name the library derives from
 | `DateTimeOffset`, `DateTime` | `timestamptz` |
 | `DateOnly` | `date` |
 | An enumeration over `short`, `int` or `long` | `smallint`, `integer` or `bigint`: its underlying integer |
+| `Ref<TElement>`, a reference to an element of a catalog | `uuid`: the id of the element |
 
-A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property. An enumeration is stored as its underlying integer, so it has to be over a `short`, an `int` or a `long`; one over another type is refused, as [the rules of a field](Registers#the-rules) say.
+A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property. An enumeration is stored as its underlying integer, so it has to be over a `short`, an `int` or a `long`; one over another type is refused, as [the rules of a field](Registers#the-rules) say. A reference is stored as the id it holds, and the catalog it names has to be in the store: [references](Catalogs#references).
 
 ## NULL
 
@@ -157,7 +159,7 @@ A dimension of a register subordinate to a recorder that keeps no totals can hol
 
 A write refuses a record with a null in a dimension before the database is touched, in two cases: a register with independent write mode, whose dimensions are key columns; and a register that keeps totals, where a combination with a NULL dimension has no row. Such a register refuses a dimension of a nullable type outright.
 
-In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code of an element, a missing parent and a missing owner: in its own statements, before anything is written. A group may have no code.
+In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code of an element, a missing parent and a missing owner: in its own statements, before anything is written. A group may have no code. Where the store checks them, the library refuses a reference to an element which is not stored the same way, and lets a NULL and the empty reference through: [references](Catalogs#references).
 
 In a store that keeps tenants the column `tenant_id` is `NOT NULL` in every table.
 
@@ -172,12 +174,13 @@ There are no migrations. A change of a record class does not change its table: a
 
 ## Values
 
-Every value of the application is a parameter: `@p0`, `@p1` and so on, in the order of their creation. The only literals in the SQL are the constants of the library itself, like `"movement" = 1`. The tenant of a new row is the one value that is neither: the server evaluates it.
+Every value of the application is a parameter: `@p0`, `@p1` and so on, in the order of their creation. The only literals in the SQL are the constants of the library itself, like `"movement" = 1`, and the names of the registers and of the catalogs in the statement which reads what refers to an element. The empty reference of a check is a literal of the library too, `'00000000-0000-0000-0000-000000000000'::uuid`. The tenant of a new row is the one value that is neither: the server evaluates it.
 
 | A value | Goes to PostgreSQL as |
 |---|---|
 | A `DateTimeOffset` | UTC: the column is a `timestamptz` |
 | A `DateTime` | UTC too: `Unspecified` is read as UTC, `Local` is converted |
 | An enumeration | Its underlying integer |
+| A reference | Its id, a `uuid` |
 | `null` | `DBNull` |
 | The tenant of a new row | Not a parameter: `NULLIF(current_setting('infobase.tenant_id', true), '')::uuid`, evaluated by the server in the transaction |

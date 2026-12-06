@@ -11,6 +11,7 @@
 - [Conditions](Conditions)
 - [Totals](Totals)
 - [Catalogs](Catalogs)
+- [Queries](Queries)
 - [Storage](Storage)
 - [Tenants](Tenants)
 
