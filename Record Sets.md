@@ -21,7 +21,7 @@ await session.WriteAsync(new RegisterSet<StockMovement>
 |---|---|
 | `Records` | The records of the set, written in this order. The line numbers start from 1. |
 | `Recorder` | The recorder that owns the set: a `Guid`. Required for a register subordinate to a recorder, forbidden for an independent one. |
-| `Period` | The period of the set. An accumulation register has one period for all its records and takes it from here; an information register takes the period of every record. |
+| `Period` | The period of the set, which an accumulation register gives to all its records. Required for an accumulation register with records, needless for an empty set, and forbidden for an information register, which takes the period of every record. |
 | `Filter` | A condition on the fields of the record. Only for an information register with independent write mode: the stored records that match it are deleted before the records of the set are written. |
 
 A filter is not a condition. A condition selects the records a virtual table reads; a filter selects the records a write deletes. The lambda is translated the same way: see [Conditions](Conditions).
@@ -32,8 +32,9 @@ A filter is not a condition. A condition selects the records a virtual table rea
 
 **1. The set is prepared, before the database is touched.** The preparation changes the records of the set in place: after the write they hold the periods that were stored, the recorder and the line numbers.
 
-- A register subordinate to a recorder needs `set.Recorder`; without it the write throws `InvalidOperationException`. Every record receives the recorder and `LineNumber` = its index + 1, and a period: an accumulation register takes `set.Period` for all of them, rounded to a second; an information register rounds the period of each record to its own periodicity. `set.Filter` is not looked at.
-- An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. Its dimensions are the key of its records, so a record with a null in a dimension is rejected with `InvalidOperationException`, and so are two records with one key: the period and the dimensions of a periodic register, the dimensions alone of one without periodicity. A periodic one rounds the period of every record.
+- A register subordinate to a recorder needs `set.Recorder`, and an accumulation register needs `set.Period` when its set has records; without either the write throws `InvalidOperationException`. Every record receives the recorder and `LineNumber` = its index + 1, and a period: an accumulation register takes `set.Period` for all of them, rounded to a second; an information register rounds the period of each record to its own periodicity, and refuses a record of a periodic register written without one. `set.Filter` is not looked at.
+- An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. Its dimensions are the key of its records, so a record with a null in a dimension is rejected with `InvalidOperationException`, and so are two records with one key: the period and the dimensions of a periodic register, the dimensions alone of one without periodicity. A periodic one rounds the period of every record, and refuses a record written without one.
+- The `Period` of the set is the one an accumulation register takes. On the set of an information register, subordinate to a recorder or independent, periodic or not, it is refused: every record carries its own period, and `set.Period` would be written with none of them.
 
 **The references come first.** In a store that [checks references](Catalogs#references), one statement per field of the set which is a reference reads that every element the records name is stored. One that is not stored refuses the write with `InvalidOperationException` before anything is written, so the records of the register and its totals stay as they were, in the transaction of the application too.
 
@@ -69,7 +70,7 @@ var price = await session.RecordsAsync<Price>(x => x.Nomenclature == lens);
 
 ## Replacing the records of a recorder
 
-A set of a register subordinate to a recorder replaces every earlier record of the recorder, whatever their periods were. Writing the set of a recorder again is how a document corrects what it wrote. An empty set clears the recorder.
+A set of a register subordinate to a recorder replaces every earlier record of the recorder, whatever their periods were. Writing the set of a recorder again is how a document corrects what it wrote. An empty set clears the recorder, and needs no period to: it writes no record.
 
 ```csharp
 var first = new RegisterSet<DocumentPrice> { Recorder = receipt };
@@ -127,6 +128,32 @@ A register that keeps totals is written in `ReadCommitted` alone: in a transacti
 Concurrent writes are safe. Two sessions writing the same key of an independent register at the same time leave one record with the value of one of them. Twelve sessions writing their own recorders at the same time all succeed, and so do twelve sessions writing one combination of a register that keeps totals: its totals are exact afterwards.
 
 ## What to watch for
+
+- **A record is not written without a period.** A period left out is the default of `DateTimeOffset`, the first day of year 1. A record of a periodic information register written with it, and a set of an accumulation register with records and without `Period`, are refused before the database is touched, with the record or the set named: the records the write would replace stay as they were. The refusal is the same in every time zone of the store.
+
+  ```csharp
+  // Refused: The register 'prices' is periodic, and record 2 of the set has no period: set Period of the record.
+  await session.WriteAsync(new RegisterSet<Price>
+  {
+      Records = { new Price { Period = day, Nomenclature = lens, PriceType = retail, Value = 100m }, new Price { Nomenclature = frame, PriceType = retail, Value = 7m } },
+  });
+
+  // Refused: The register 'stock' takes one period for all its records from the set: set Period of the set.
+  await session.WriteAsync(new RegisterSet<StockMovement>
+  {
+      Recorder = receiptDocumentId,
+      Records = { new StockMovement { Movement = MovementType.Income, Warehouse = warehouse, Nomenclature = lens, Quantity = 10m, Amount = 100m } },
+  });
+  ```
+
+  The refusal tells a period left out by the default of `DateTimeOffset` alone: a period given by hand on the first day of year 1 is written like any other. See [Time and periodicity](Time-and-Periodicity#the-period-of-a-record).
+
+- **`Period` on the set is for an accumulation register.** An information register takes the period of every record, and a `Period` on its set is refused, as a `Recorder` on the set of an independent register is: none of its records would be written with it.
+
+  ```csharp
+  // Refused: The register 'prices' is an information register: every record has its own period, and the Period of the set is not looked at.
+  await session.WriteAsync(new RegisterSet<Price> { Period = day, Records = { new Price { Period = day, Nomenclature = lens, PriceType = retail, Value = 100m } } });
+  ```
 
 - **A `Filter` switches the replacement by key off.** A record of the set whose key is the key of a stored record outside the filter is a primary key violation, not a replacement.
 - **The preparation changes the records of the set.** After a write, the records hold rounded periods; for a register with a recorder they hold the recorder and their line numbers.

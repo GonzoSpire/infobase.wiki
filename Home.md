@@ -68,7 +68,7 @@ The README, this wiki and the code use one vocabulary.
 | dimension | A part of the key of a record. The virtual tables group by all the dimensions, or by those of a grouping. |
 | resource | The value that balances and turnovers are calculated for. |
 | requisite | Data of a record or of an element that takes no part in calculations: an attribute, in the English interface of 1C. |
-| period | `Period` of a record: a `DateTimeOffset`, rounded down to the periodicity of its register when the record is written. |
+| period | `Period` of a record: a `DateTimeOffset`, rounded down to the periodicity of its register when the record is written. A record of a periodic register is not written without one. |
 | moment, boundary | The point of time a slice or a balance is built on. `At`: the records with that period are included. `StartOf`: the records with that period are left after it. |
 | movement | The income or the expense of a record of a balance register. |
 | balance, turnover | The sum of the incomes minus the expenses up to a moment; the income and the expense of a period, or the plain sum for a turnover register. |

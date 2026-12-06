@@ -6,6 +6,10 @@
 
 When a record is written, its period is rounded down to the periodicity of its register. So a combination of dimensions has at most one record per interval, and a price written at 10:30 and at 21:30 of one day is one price, written twice. An accumulation register is always exact to a second: the fractions of a second are dropped. A register without periodicity stores no period: the property keeps the value it was given, and nothing reads it.
 
+A periodic register is not written without a period. A record left at the default of `DateTimeOffset`, which is `0001-01-01 00:00 +00:00`, is refused before the database is touched: a record of an information register by its number in the set, and a set of an accumulation register with records and without `Period` as a whole. An empty set needs no period, as it writes no record. What a write would have stored was a record of the year 1, counted in every slice and every balance read after that year. The refusal is the same in every time zone of the store; [record sets](Record-Sets#what-to-watch-for) has the sentences.
+
+`Period` on the set is the one an accumulation register gives to all its records. On the set of an information register it is refused, whether the register is periodic or not: every record carries its own.
+
 ## The intervals
 
 | `RegisterPeriodicity` | An interval starts |
@@ -32,6 +36,8 @@ When a record is written, its period is rounded down to the periodicity of its r
 | `Quarter` | 1 April 2026, for a moment of 15 May 2026 |
 | `HalfYear` | 1 July 2026, for a moment of 15 September 2026 |
 | `Year` | 1 January 2026 |
+
+A start of interval never fails on a period a `DateTimeOffset` can hold. East of UTC the start of an interval on the first day of year 1 lies before the first moment a `DateTimeOffset` holds, as midnight of 1 January at UTC+3 is; `Normalize` answers `DateTimeOffset.MinValue` for it. A period of that day is given by hand alone: a record left without a period is refused, not rounded.
 
 ## Moments and boundaries
 

@@ -70,7 +70,7 @@ The base classes carry the properties that every register stores the same way. W
 
 | Property | Meaning | Stored by |
 |---|---|---|
-| `Period` | The period of the record. | Periodic registers |
+| `Period` | The period of the record. A periodic register is not written without it. | Periodic registers |
 | `Recorder` | The recorder that owns the record. | Registers subordinate to a recorder |
 | `LineNumber` | The line number of the record in the set of its recorder. Assigned when the set is written. | Registers subordinate to a recorder |
 | `Movement` | The direction of the movement: `MovementType.Income` or `MovementType.Expense`. | Balance registers |
@@ -152,6 +152,8 @@ At run time, an operation that does not fit the register is refused with `Invali
 | A set of an independent register with two records of one key. Nothing reaches the database. | "more than one record with the" |
 | A write of a record with a null in a dimension of a register with independent write mode, or of one that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
 | A write of a set whose reference names no stored element, in a store that checks references. Nothing is written. | "which is not stored" |
+| A write of a record of a periodic information register left without a period, or of a set of an accumulation register with records and without `Period`. Nothing reaches the database, in every time zone of the store. | "has no period" or "set Period of the set" |
+| A write of the set of an information register with a `Period` on the set: every record has its own period. Nothing reaches the database. | "the Period of the set is not looked at" |
 
 ## Registering
 
