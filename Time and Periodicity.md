@@ -37,7 +37,25 @@ A periodic register is not written without a period. A record left at the defaul
 | `HalfYear` | 1 July 2026, for a moment of 15 September 2026 |
 | `Year` | 1 January 2026 |
 
-A start of interval never fails on a period a `DateTimeOffset` can hold. East of UTC the start of an interval on the first day of year 1 lies before the first moment a `DateTimeOffset` holds, as midnight of 1 January at UTC+3 is; `Normalize` answers `DateTimeOffset.MinValue` for it. A period of that day is given by hand alone: a record left without a period is refused, not rounded.
+### The ends of the clock
+
+A start of interval never fails on a period a `DateTimeOffset` can hold, at either end of the clock.
+
+East of UTC the start of an interval on the first day of year 1 lies before the first moment a `DateTimeOffset` holds, as midnight of 1 January at UTC+3 is: `Normalize` answers `DateTimeOffset.MinValue` for it. A period of that day is given by hand alone: a record left without a period is refused, not rounded.
+
+The calendar of .NET ends on 31 December 9999. In a zone east of UTC the last hours of that day are the first day of year 10000 on the clock of the zone, and they are rounded for what they are: a period exact to a second stays where it is, and by a day or a longer interval it is the start of 1 January 10000. That start is answered as the moment it stands for, with the offset of UTC, since no `DateTimeOffset` holds a clock of year 10000.
+
+For 31 December 9999 at 23:30 UTC, which is 00:30 on 1 January 10000 at UTC+3:
+
+| Periodicity | The start of the interval |
+|---|---|
+| `Second` | The period itself, `9999-12-31 23:30:00 +00:00` |
+| `Day`, `Decade`, `Month`, `Quarter`, `HalfYear`, `Year` | `9999-12-31 21:00:00 +00:00`: midnight of 1 January 10000 at UTC+3 |
+| `Week` | Monday 27 December 9999, `00:00 +03:00`: the first of January 10000 is a Saturday |
+
+West of UTC, and at UTC, the last hours of year 9999 are still the last day of year 9999, and nothing changes there. The turnover tables cut their intervals in SQL, where PostgreSQL has a clock far past year 9999, and answer the same start for that day.
+
+The last interval whose start the clock holds has none after it. A movement there is written like any other, and it changes no row of totals: there is no interval to carry it to. See [Totals](Totals#writing).
 
 ## Moments and boundaries
 

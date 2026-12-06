@@ -78,6 +78,8 @@ await session.WriteAsync(new RegisterSet<MonthlyStockMovement>
 
 A set written again changes the totals by what changed in it. A set moved to another period moves the balance between the intervals: the old record counts negative at its period, the new one positive at the new one.
 
+A movement in the last interval of the clock, whose start is the last one the clock holds, changes no row: no interval follows it to carry the difference to. It is written like any other movement, as it is in a register without totals. See [the ends of the clock](Time-and-Periodicity#the-ends-of-the-clock).
+
 ```csharp
 // A receipt of 10 lenses dated 10 January, with the totals built, is written again dated 10 March.
 
