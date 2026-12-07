@@ -149,7 +149,7 @@ At run time, an operation that does not fit the register is refused with `Invali
 | `Balance` or `BalanceAndTurnovers` of a turnover register. | "has no balances" |
 | `RecalculateTotalsAsync` of a register without totals. | "keeps no totals" |
 | A write of a register that keeps totals in a transaction of another isolation level than `ReadCommitted`. Nothing reaches the database. | "isolation level ReadCommitted" |
-| A set of an independent register with two records of one key. Nothing reaches the database. | "more than one record with the" |
+| A set of an independent register with two records of one key. Nothing is written: the rules of the zone are read first where the register is periodic, which round the period of the key. | "more than one record with the" |
 | A write of a record with a null in a dimension of a register with independent write mode, or of one that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
 | A write of a set whose reference names no stored element, in a store that checks references. Nothing is written. | "which is not stored" |
 | A write of a record of a periodic information register left without a period, or of a set of an accumulation register with records and without `Period`. Nothing reaches the database, in every time zone of the store. | "has no period" or "set Period of the set" |
