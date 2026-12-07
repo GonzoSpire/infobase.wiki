@@ -24,7 +24,7 @@ A periodic register is not written without a period. A record left at the defaul
 | `HalfYear` | On the first of January and the first of July. |
 | `Year` | On the first of January. |
 
-`RegisterPeriod.Normalize(periodicity, value, timeZone)` rounds one moment down. For 15 March 2026 at 10:30:45.678, in a zone at UTC+3:
+`RegisterPeriod.Normalize(periodicity, value, zone)` rounds one moment down, in the zone of the store, which `ReadTimeZoneAsync` answers. For 15 March 2026 at 10:30:45.678, in a zone at UTC+3:
 
 | Periodicity | The start of the interval |
 |---|---|
@@ -69,7 +69,7 @@ A start of interval is a clock time, and the rounding reads it in the zone of th
 | `2026-04-24 09:00 UTC`, noon on the clock of Cairo | the same |
 | `2026-04-23 21:59:59 UTC`, a second before the day began | `2026-04-23 00:00 +02:00` |
 
-The start carries the offset of the day before: a clock that was never shown that day, at the instant the day began. It is the instant that is stored, and the turnover tables and the totals start the day there too, since PostgreSQL resolves the skipped midnight the same way, wherever the two read the zone alike: the last point of [the time zone of the store](#the-time-zone-of-the-store) says where they may not.
+The start carries the offset of the day before: a clock that was never shown that day, at the instant the day began. It is the instant that is stored, and the turnover tables and the totals start the day there too: the rounding reads the zone [as PostgreSQL does, from the rules the server keeps](#the-time-zone-of-the-store).
 
 The same holds for a week or a month that starts on a midnight the zone skips, and for the interval that follows one: a register with totals is written the day before as on any other day.
 
@@ -91,7 +91,7 @@ await session.BalanceAsync<StockMovement>(RegisterMoment.StartOf(nextDay), mine)
 await session.BalanceAsync<StockMovement>(RegisterMoment.At(midnight), mine);  // midnight as a moment, to include the records of midnight
 ```
 
-A date without time is a boundary **in its own offset**. `2026-03-15T00:00:00+03:00` is a boundary; the same instant written as `2026-03-14T21:00:00Z` is a moment, because its clock says nine in the evening. When the days of the application are those of the time zone of the store, build the dates with the offset of that zone, or say `StartOf` in words.
+A date without time is a boundary **in its own offset**. `2026-03-15T00:00:00+03:00` is a boundary; the same instant written as `2026-03-14T21:00:00Z` is a moment, because its clock says nine in the evening. When the days of the application are those of the time zone of the store, build the dates with the offset of that zone, which [`ToMoment` on the zone of the store](#how-the-zone-reads-a-clock) reads from a clock time, or say `StartOf` in words.
 
 ## The time zone of the store
 
@@ -109,9 +109,55 @@ Four things follow from the zone:
 - **The interval is counted in the zone.** Half past midnight of 15 March at UTC+5 is still the 14th at UTC+3: for a store at UTC+3, a day register rounds that moment to 14 March.
 - **The period carries the offset of the zone at the start of the interval.** In New York the clocks go forward on 8 March 2026: noon is at UTC-4 and midnight at UTC-5, so the start of that day is 05:00 UTC with the offset of -5.
 - **PostgreSQL needs an IANA id of the zone.** The store takes the `Id` of the zone when it is one, as `Europe/Berlin`; else it converts the Windows id of the zone, as `W. Europe Standard Time`; a fixed zone at zero without summer time is `UTC`. A zone with none of these cannot build a store: `NotSupportedException`.
-- **The zone is read by two.** .NET reads its rules for the rounding of a period, and PostgreSQL for the intervals that the turnover tables and the totals cut in SQL. Each has its own copy of the rules, and where a zone changed them between the two copies they disagree on its clock: a movement is of one day to the rounding and of another to the turnover tables, and after `RecalculateTotalsAsync` the write that follows makes a balance wrong. Update both, in a zone that changed its rules lately.
+- **The rules of the zone are those PostgreSQL keeps.** `WithTimeZone` names the zone, and the data of .NET says nothing more about it. The store reads the rules of the zone from the server once, rounds every period in them, and its SQL cuts every interval by the same rules. The rounding and the tables read one clock, whatever the data of .NET on the machine is, and that data is not one from a platform to the other.
 
 The zone is not stored with a record. A `DateTimeOffset` goes to PostgreSQL as UTC, and the server compares instants; the zone is only the clock in which intervals are cut.
+
+### Where the rounding and the SQL disagreed
+
+Paraguay stopped putting its clocks back in October of 2024. PostgreSQL 18 knows it; the ICU of a machine may not. For a store at `America/Asuncion`, on 16 June 2026 at 03:30 UTC:
+
+| | The clock of the zone | The day |
+|---|---|---|
+| PostgreSQL 18 | 00:30 on 16 June, at UTC-3 | 16 June |
+| .NET, where its data knows nothing of the change | 23:30 on 15 June, at UTC-4 | 15 June |
+
+Until the zone was read from PostgreSQL, a movement at that instant was of the 16th to the turnover tables, which cut their intervals in SQL, and of the 15th to the rounding, which read the rules in .NET. After `RecalculateTotalsAsync` the rows of the totals stood on the midnight of PostgreSQL; the rounding looked for a row on the midnight of .NET, an hour later, found none, and every balance summed the movements. Then a write put a row on the midnight of .NET, with its difference alone, and from the next day on a balance answered that difference alone: 2 on hand where 14 were.
+
+### Reading the zone
+
+The store reads the rules of its zone from PostgreSQL by itself. The first session which rounds a period reads them, once for the store, and no session after it does.
+
+```csharp
+// A session reads the zone by itself: the write rounds the period in it.
+await session.WriteAsync(receipt);
+
+// An application which builds a statement itself reads the zone first.
+var zone = await store.ReadTimeZoneAsync();
+var start = RegisterPeriod.Normalize(RegisterPeriodicity.Day, noon, zone);
+SqlStatement statement = store.Sql.Balance<MonthlyStockMovement>(noon, mine);
+```
+
+| Who needs the zone | How it is read |
+|---|---|
+| A session: a write, `RecalculateTotalsAsync`, `BalanceAsync`, `BalanceAndTurnoversAsync` | By itself, before the period is rounded |
+| The application, for a statement of `store.Sql` that rounds a moment: `Balance` of a register that keeps totals, `BalanceAndTurnovers` by intervals | By `ReadTimeZoneAsync`, before the statement is built; until then the statement throws `InvalidOperationException`, which says so |
+
+The read takes about half a second, once for a store: it walks the clock for the transitions of the zone, from the first day of year 1 to the year 2900, past which the zone answers by the calendar of 400 years, as PostgreSQL does. Two sessions which round a period at the same time may both read the zone, and the server answers the same to both.
+
+The zone is read once and never again. A server which changes its zone data under a store that runs is not seen by the rounding: build the store again after such a change. A zone PostgreSQL does not know is refused by the read, `NotSupportedException`: the data of the machine may know a zone which the data of the server has not yet.
+
+### How the zone reads a clock
+
+`ToMoment` answers the moment a clock time of the zone stands for, as PostgreSQL reads it, whatever the `Kind` of the `DateTime` is. In Asuncion, `zone.ToMoment(new DateTime(2026, 6, 16, 0, 30))` is `2026-06-16 00:30 -03:00`: half past midnight on the clock of the zone, half past three in UTC.
+
+| The clock time | The moment it stands for |
+|---|---|
+| One the zone skips, as 02:30 of the night the clocks go forward in Berlin, 29 March 2026 | Read with the offset in effect before the change: `2026-03-29 02:30 +01:00` |
+| One the zone shows twice, as 02:30 of the night the clocks go back, 25 October 2026 | The later of its two moments: `2026-10-25 02:30 +01:00` |
+| Before the first transition of a zone, where its clock keeps seconds, or where its offset stands further than 14 hours from UTC, as the first clocks of Alaska did | The moment with the offset of UTC: no `DateTimeOffset` holds that clock with its offset |
+| East of UTC, before the first moment a `DateTimeOffset` holds | `DateTimeOffset.MinValue` |
+| West of UTC, past the last moment a `DateTimeOffset` holds | None: `ArgumentOutOfRangeException` |
 
 ## The intervals of the turnover tables
 
