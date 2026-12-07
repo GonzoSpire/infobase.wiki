@@ -141,7 +141,7 @@ SqlStatement statement = store.Sql.Balance<MonthlyStockMovement>(noon, mine);
 | Who needs the zone | How it is read |
 |---|---|
 | A session: a write, `RecalculateTotalsAsync`, `BalanceAsync`, `BalanceAndTurnoversAsync` | By itself, before the period is rounded |
-| The application, for a statement of `store.Sql` that rounds a moment: `Balance` of a register that keeps totals, `BalanceAndTurnovers` by intervals | By `ReadTimeZoneAsync`, before the statement is built; until then the statement throws `InvalidOperationException`, which says so |
+| The application, for a statement of `store.Sql` that rounds a moment: `Balance` of a register that keeps totals, `BalanceAndTurnovers` by intervals or of a register that keeps totals | By `ReadTimeZoneAsync`, before the statement is built; until then the statement throws `InvalidOperationException`, which says so |
 
 The read takes about half a second, once for a store: it walks the clock for the transitions of the zone, from the first day of year 1 to the year 2900, past which the zone answers by the calendar of 400 years, as PostgreSQL does. Two sessions which round a period at the same time may both read the zone, and the server answers the same to both.
 
