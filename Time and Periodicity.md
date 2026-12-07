@@ -57,6 +57,22 @@ West of UTC, and at UTC, the last hours of year 9999 are still the last day of y
 
 The last interval whose start the clock holds has none after it. A movement there is written like any other, and it changes no row of totals: there is no interval to carry it to. See [Totals](Totals#writing).
 
+### A midnight the zone skips
+
+Some zones put their clocks forward at midnight, and that midnight is on no clock: the clocks go from `23:59:59` to `01:00:00`. `Africa/Cairo`, `America/Havana`, `Asia/Beirut`, `America/Santiago` and `Atlantic/Azores` do, in the years around 2026.
+
+A start of interval is a clock time, and the rounding reads it in the zone of the store. A clock the zone skips stands for the moment the interval began: it is read with the offset in effect before the clocks were put forward, as PostgreSQL reads it. In Cairo on 24 April 2026, where the offset is +2 before the clocks are put forward and +3 after:
+
+| The moment | `Normalize(Day)` |
+|---|---|
+| `2026-04-23 22:00 UTC`, the first instant of the day: `01:00` on the clock of Cairo | `2026-04-24 00:00 +02:00`, which is that instant |
+| `2026-04-24 09:00 UTC`, noon on the clock of Cairo | the same |
+| `2026-04-23 21:59:59 UTC`, a second before the day began | `2026-04-23 00:00 +02:00` |
+
+The start carries the offset of the day before: a clock that was never shown that day, at the instant the day began. It is the instant that is stored, and the turnover tables and the totals start the day there too, since PostgreSQL resolves the skipped midnight the same way, wherever the two read the zone alike: the last point of [the time zone of the store](#the-time-zone-of-the-store) says where they may not.
+
+The same holds for a week or a month that starts on a midnight the zone skips, and for the interval that follows one: a register with totals is written the day before as on any other day.
+
 ## Moments and boundaries
 
 A slice and a balance are built on a `RegisterMoment`. It is a moment or a boundary, and the difference is what happens to the records with the period equal to it:
@@ -88,11 +104,12 @@ var store = new InfobaseStore(options => options
     .Register<Price>());
 ```
 
-Three things follow from the zone:
+Four things follow from the zone:
 
 - **The interval is counted in the zone.** Half past midnight of 15 March at UTC+5 is still the 14th at UTC+3: for a store at UTC+3, a day register rounds that moment to 14 March.
 - **The period carries the offset of the zone at the start of the interval.** In New York the clocks go forward on 8 March 2026: noon is at UTC-4 and midnight at UTC-5, so the start of that day is 05:00 UTC with the offset of -5.
 - **PostgreSQL needs an IANA id of the zone.** The store takes the `Id` of the zone when it is one, as `Europe/Berlin`; else it converts the Windows id of the zone, as `W. Europe Standard Time`; a fixed zone at zero without summer time is `UTC`. A zone with none of these cannot build a store: `NotSupportedException`.
+- **The zone is read by two.** .NET reads its rules for the rounding of a period, and PostgreSQL for the intervals that the turnover tables and the totals cut in SQL. Each has its own copy of the rules, and where a zone changed them between the two copies they disagree on its clock: a movement is of one day to the rounding and of another to the turnover tables, and after `RecalculateTotalsAsync` the write that follows makes a balance wrong. Update both, in a zone that changed its rules lately.
 
 The zone is not stored with a record. A `DateTimeOffset` goes to PostgreSQL as UTC, and the server compares instants; the zone is only the clock in which intervals are cut.
 
