@@ -129,7 +129,7 @@ A `grouping` names the dimensions the rows are grouped by. It is a lambda over t
 
 ## References
 
-A field which is a [reference](Catalogs#references) to an element of a catalog, of the type `Ref<TElement>`, is a column like any other in a condition. It is compared with a `Guid`, with an element or with a reference, and the three become the same SQL, with the id as the parameter. A reference which is nullable is tested for NULL as any nullable field is.
+A field which is a [reference](Catalogs#references), of the type `Ref<TElement>`, to an element of a catalog or to a document of a document kind, is a column like any other in a condition. It is compared with a `Guid`, with an element or with a reference, and the three become the same SQL, with the id as the parameter. A reference which is nullable is tested for NULL as any nullable field is.
 
 ```csharp
 Ref<Nomenclature> reference = nomenclature;

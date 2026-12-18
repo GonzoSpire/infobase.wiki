@@ -129,8 +129,8 @@ The version of an element is the number of the transaction that wrote its row la
 - A requisite is a public instance property with a public getter and setter, marked `[Requisite]`. `ColumnName` replaces the snake_case form of its name; `SqlType` replaces the PostgreSQL type derived from the property. The types are those of [a field of a record](Registers#the-fields), an enumeration and a reference among them.
 - The column of a requisite is neither a standard column nor `path`, `visited` or `trail`: the reader of a hierarchy selects every column of the catalog into a recursive query and gives these names to columns of its own, and PostgreSQL refuses two columns of one name there.
 - The owner named by `Owner` is a catalog of the store. A catalog is not owned in a circle.
-- A reference of a requisite names a catalog of the store: [references](#references).
-- A catalog and a register may share a name: they live in two schemas. Two catalogs may not.
+- A reference of a requisite names a catalog of the store or a document kind of it: [references](#references).
+- A catalog and a register, and a catalog and a document kind, may share a name: they live in different schemas. Two catalogs may not.
 - A predefined element is declared by a public static property marked `[Predefined]`, which answers an element of the class, never null. `Parent` and `Owner` of the attribute name another declaration, of the same catalog or of the catalog that owns this one: [predefined elements](#predefined-elements).
 
 ### Checks at the build of the store
@@ -176,7 +176,7 @@ The model:
 
 - the same element class twice: "is registered more than once". The same name twice: "is used by more than one element class".
 - an owner that is not a catalog of the store: "is not a catalog of this store".
-- a reference of a requisite that names a class which is not a catalog of the store: "is not a catalog of this store".
+- a reference of a requisite that names a class which is neither a catalog nor a document kind of the store: "is not a catalog of this store", or "is not a document kind of this store" for a class which inherits `Document`.
 - an owner that is owned in a circle: "in a circle".
 - a declaration that names an owner which is not a predefined element of the catalog that owns its own: "has the owner 'Truck', which is not a predefined element of the catalog 'countries'".
 
@@ -470,7 +470,7 @@ SELECT "id" FROM "deleted"
 
 ## Autonumbering
 
-A catalog with `Autonumbering` gives a code to an element written without one, a group too: the `CodePrefix` of the element and the next number of its code series, with leading zeros in all the digits the code has left after the prefix. As in 1C:Enterprise, the next number is one more than the greatest code stored of that form in that series. The library keeps no counter and adds no table: the codes stored are the counter.
+A catalog with `Autonumbering` gives a code to an element written without one, a group too: the `CodePrefix` of the element and the next number of its code series, with leading zeros in all the digits the code has left after the prefix. The next number is one more than the greatest code stored of that form in that series; 1C:Enterprise issues the number after the greatest one of the series and the prefix too, and of any form, as [the form of the code](#autonumbering) says. The library keeps no counter and adds no table: the codes stored are the counter.
 
 ```csharp
 var lenses = new Nomenclature { Description = "Lenses", IsGroup = true };
@@ -506,7 +506,7 @@ await session.InsertManyAsync(new[]
 // "00001" and "00002" of the frame, "00042" of the lens
 ```
 
-- **The form of the code.** A numbered code is the prefix and a number in all the remaining digits: `00001` in a code of five, `AB001` after a prefix of two. The numbering counts only the codes of that form. A code given by hand of another form, `9` or `AB1`, is no number to go past, and it is never a code the library can give, so nothing collides: `9` and `00009` are two codes, not one number twice. An application that keeps a number in a code writes it in all the digits. 1C:Enterprise increases the right numeric part of any greatest code, which is a difference.
+- **The form of the code.** A numbered code is the prefix and a number in all the remaining digits: `00001` in a code of five, `AB001` after a prefix of two. The numbering counts only the codes of that form. A code given by hand of another form, `9` or `AB1`, is no number to go past, and it is never a code the library can give, so nothing collides: `9` and `00009` are two codes, not one number twice. An application that keeps a number in a code writes it in all the digits. 1C:Enterprise increases the right numeric part of any greatest code, whatever its form: a code given by hand of another form can be the greatest there, and the numberer goes on from it, until that code is corrected or deleted ([1C:ИТС, «Автонумерация»](https://its.1c.ru/db/content/metod8dev/src/developers/platform/metod/applied/i8102745.htm), [«Особенности работы механизма автонумерации»](https://its.1c.ru/db/metod8dev/content/1550/hdoc)). Here such a code is left alone, which is a difference.
 - **Inside the transaction.** A numbered write is three statements: the lock of the series, the greatest code stored, and the write. The lock is an advisory lock of the transaction, and it lives until the transaction ends: in the transaction of the application, as long as the application keeps it open. The numbered writes of one series wait for it, and each gets the next number, so two writes never take one number. A write of a code given by hand takes no lock. In a hierarchy of elements the root is one series among the others.
 - **`ReadCommitted` alone.** Under another isolation level the greatest code would be read as of the start of the transaction, not as it stands after the wait for the lock. A numbered write in such a transaction is refused before the database is touched: "The catalog 'units' has autonumbering, which reads the greatest code stored before it writes: number its elements in a transaction of the isolation level ReadCommitted." A code given by hand is written as in any catalog.
 - **A set.** The elements of a set written without a code are numbered in the order of the set, each after every code the set holds in its series that is of the form under its prefix: a code given by hand, wherever it stands in the set, or a code the library gave to an element before it. So two codes of one set never meet, under two prefixes whose rooms lie one inside the other too, as no prefix and `2`: each goes past what the other was given. An element whose number would not fit the digits left is refused before the write: the set throws `CatalogWriteException` and names it, and nothing is written.
@@ -727,7 +727,7 @@ A condition of a catalog is a typed lambda over the element, translated as a con
 
 ## References
 
-A dimension of a register and a requisite of an element can be a reference to an element of a catalog. Its type is `Ref<TElement>`, with the element class of that catalog: as the type of an attribute in 1C:Enterprise is the reference to a catalog, the type here says which catalog a field names, and the library reads it when the store is built. The column is a `uuid`, the id of the element, and no index stands on it. A resource cannot be a reference, since a resource is summed. The parent and the owner of an element are not references: the library always checks them, and no setting turns that off.
+A dimension of a register and a requisite of an element can be a reference to an element of a catalog, and a requisite of a document can be one to an element of a catalog or to a document of a document kind: [Documents](Documents#references-to-a-document). Its type is `Ref<TElement>`, with the element class of the catalog or the document class of the document kind: as the type of an attribute in 1C:Enterprise is the reference to a catalog, the type here says which table a field names, and the library reads it when the store is built. The column is a `uuid`, the id of the element or of the document, and no index stands on it. A resource cannot be a reference, since a resource is summed. The parent and the owner of an element are not references: the library always checks them, and no setting turns that off.
 
 ```csharp
 using Infobase;
@@ -760,7 +760,7 @@ public sealed class PartnerStockMovement : AccumulationRecord
 }
 ```
 
-The catalog a reference names has to be in the store, by `Catalog<T>()` or `CatalogFrom`. A store whose reference names a class that is not a catalog of it is not built: "The reference of the dimension 'Nomenclature' of the register 'discounts' is to '…', which is not a catalog of this store. Add it with Catalog<T>() or CatalogFrom()."
+The catalog or the document kind a reference names has to be in the store, by `Catalog<T>()`, `Document<T>()` or a `From`. A store whose reference names a class that is neither in it is not built: "The reference of the dimension 'Nomenclature' of the register 'discounts' is to '…', which is not a catalog of this store. Add it with Catalog<T>() or CatalogFrom()." A class which inherits `Document` has the sentence of its own: "is to '…', which is not a document kind of this store. Add it with Document<T>() or DocumentFrom()."
 
 **The value.** `Ref<TElement>` holds the id and nothing else. It comes from a `Guid` and from an element, and two references are equal when their ids are:
 
@@ -793,7 +793,7 @@ await using var store = new InfobaseStore(options => options
     .Catalog<Deal>());
 ```
 
-With the check on, a write is refused when a reference names an element that is not stored:
+With the check on, a write is refused when a reference names an element or a document that is not stored:
 
 - **A record set** is refused before anything is written, with `InvalidOperationException`, so the records the write would replace and the totals of the register stay as they were, in the transaction of the application too: "Nothing was written to the register 'discounts': the dimension 'Nomenclature' of its records names the element '…' of the catalog 'nomenclature', which is not stored." Several elements are named in one sentence, in order, and past the tenth the sentence counts the rest. Every field of the set which is a reference is read in one statement, with the ids the records hold:
 
@@ -819,7 +819,7 @@ RETURNING ("xmin"::text)::bigint
 - **The elements of a set do not refer to one another**: a reference to an element of the same set is refused, as a parent of the set is.
 - **A predefined element** is written by the statement of a set, and its references are checked there too: [what goes first](#predefined-elements).
 
-**What refers to an element.** `UsedByAsync<TElement>(id)` answers what refers to an element: an `ElementUse` for every field of a register and of a catalog which is a reference to that catalog and holds the id, with how many records or elements. It answers with the check on or off.
+**What refers to an element.** `UsedByAsync<TElement>(id)` answers what refers to an element: an `ElementUse` for every field of a register and of a catalog which is a reference to that catalog and holds the id, with how many records or elements. It answers with the check on or off. The same reader answers what refers to a document, the records the document is the recorder of among them: [Documents](Documents#references-to-a-document).
 
 ```csharp
 var uses = await session.UsedByAsync<Partner>(partner.Id);
@@ -846,10 +846,10 @@ ORDER BY "use"."name", "use"."is_register", "use"."field"
 - In a store that keeps tenants the policy of every table leaves the rows of other tenants out: a tenant finds what refers to the element in its own rows alone.
 - No index stands on a requisite, on the description or on a column which holds a reference: an application makes its own where a condition reads often. The statement reads every table which has the reference, as a condition over one is a plain scan.
 
-**A delete.** `DeleteAsync` does not look at what refers to an element, as a delete from code does not in 1C:Enterprise: the references to a deleted element stay, and `UsedByAsync` still answers them. Where the application wants a delete to be refused, it asks `UsedByAsync` first.
+**A delete.** `DeleteAsync` does not look at what refers to an element, as a delete from code does not in 1C:Enterprise: the references to a deleted element stay, and `UsedByAsync` still answers them. Where the application wants a delete to be refused, it asks `UsedByAsync` first. A delete of a document takes its movements along instead: [Documents](Documents#the-deletion-mark-and-deleting).
 
 **A condition over a reference** compares it with a `Guid`, with an element or with a reference, and it becomes the SQL of a condition over a `Guid`: [Conditions](Conditions#references).
 
 ## What is not here
 
-No tabular sections and no fixed length, one owner at most, and a code is a string: there is no numeric code, and an application that gives a number by hand writes it in all the digits. The predefined elements are written where they are absent and never updated from their declaration, they have one description and no synonym in several languages, and a declaration removed from the class leaves its row: [predefined elements](#predefined-elements). The autonumbering numbers on an insert alone: an update never gives a code, and there is no postfix and no numbering by period. The elements of a set do not refer to one another: a group is written before what goes under it. One element is moved per call: no call moves a set of elements to one parent, and `UpdateManyAsync` moves a set whose elements were read. A page is asked by an offset and a limit alone: neither a reader nor a query goes on from the last element read, and no reader counts the rows, which a query does. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. A reference is checked on a write alone, and where the store is told to: no index stands on a requisite, on the description or on the column of a reference, a delete does not look at what refers to an element, a property of the type `Guid` is never checked, and the write of the predefined elements orders the catalogs by their owners alone. A reference names one catalog: there is no composite type which names one of several, as 1C:Enterprise has, and an application gives a requisite to each. The serialization of a reference is the application's. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.
+No tabular sections and no fixed length, one owner at most, and a code is a string: there is no numeric code, and an application that gives a number by hand writes it in all the digits. The predefined elements are written where they are absent and never updated from their declaration, they have one description and no synonym in several languages, and a declaration removed from the class leaves its row: [predefined elements](#predefined-elements). The autonumbering numbers on an insert alone: an update never gives a code, and there is no postfix and no numbering by period. The elements of a set do not refer to one another: a group is written before what goes under it. One element is moved per call: no call moves a set of elements to one parent, and `UpdateManyAsync` moves a set whose elements were read. A page is asked by an offset and a limit alone: neither a reader nor a query goes on from the last element read, and no reader counts the rows, which a query does. No pessimistic lock of an element: the version is checked by a write alone, and an application that needs a lock holds a transaction with `SELECT … FOR UPDATE`. No requisite belongs to one type of element alone: every requisite belongs to every element, and an element that has no use for one leaves it empty. A reference is checked on a write alone, and where the store is told to: no index stands on a requisite, on the description or on the column of a reference, a delete does not look at what refers to an element, a property of the type `Guid` is never checked, and the write of the predefined elements orders the catalogs by their owners alone. A reference names one catalog or one document kind: there is no composite type which names one of several, as 1C:Enterprise has, and an application gives a requisite to each. The serialization of a reference is the application's. The rest is in [Differences from 1C](https://github.com/GonzoSpire/infobase#differences-from-1c) in the README.

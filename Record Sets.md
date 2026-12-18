@@ -20,11 +20,20 @@ await session.WriteAsync(new RegisterSet<StockMovement>
 | Property | Meaning |
 |---|---|
 | `Records` | The records of the set, written in this order. The line numbers start from 1. |
-| `Recorder` | The recorder that owns the set: a `Guid`. Required for a register subordinate to a recorder, forbidden for an independent one. |
+| `Recorder` | The recorder that owns the set: a `Guid`. Required for a register subordinate to a recorder, forbidden for an independent one. Where the register declares its document kinds in `Recorders`, it is the id of a document of one of them, and a document converts to it: `Recorder = receipt`. |
 | `Period` | The period of the set, which an accumulation register gives to all its records. Required for an accumulation register with records, needless for an empty set, and forbidden for an information register, which takes the period of every record. |
 | `Filter` | A condition on the fields of the record. Only for an information register with independent write mode: the stored records that match it are deleted before the records of the set are written. |
 
 A filter is not a condition. A condition selects the records a virtual table reads; a filter selects the records a write deletes. The lambda is translated the same way: see [Conditions](Conditions).
+
+## The recorder of a set
+
+The recorder of a set is the id of the document that owns its records. A register says which documents those may be: it declares in `Recorders`, on its attribute, the document kinds whose documents write it, as the list of recorders of a register of 1C:Enterprise does. The `Recorder` stays a `Guid` and a document converts to it, so `Recorder = receipt` on a set writes the id of the receipt, and `Recorder = receiptDocumentId` is the same id given by hand.
+
+- A register which declares no kind takes any recorder id, as every register did before the documents.
+- A register with independent write mode declares none: it has no recorder, and a `Recorder` on its set is refused, as above.
+- Where the store [checks references](Catalogs#references), a set of a register which declares its kinds is refused before anything is written when its recorder names no stored document of one of them, in the transaction of the application too: "Nothing was written to the register 'document_stock': the recorder '…' of its set names no stored document of the document kinds 'document_receipts', 'document_sale_invoices'." With one declared kind the sentence says "of the document kind 'document_receipts'."
+- The usual way to write the movements of a document is `PostAsync`, which gives the document for the recorder of every set of its posting itself, together with its date for the periods the sets name none: [Documents](Documents#posting). A set written here by `WriteAsync` is for the writes the application makes on its own.
 
 ## What a write does
 
@@ -36,7 +45,7 @@ A filter is not a condition. A condition selects the records a virtual table rea
 - An independent register takes no recorder: a `Recorder` on the set throws `InvalidOperationException`. Its dimensions are the key of its records, so a record with a null in a dimension is rejected with `InvalidOperationException`, and so are two records with one key: the period and the dimensions of a periodic register, the dimensions alone of one without periodicity. A periodic one rounds the period of every record, and refuses a record written without one.
 - The `Period` of the set is the one an accumulation register takes. On the set of an information register, subordinate to a recorder or independent, periodic or not, it is refused: every record carries its own period, and `set.Period` would be written with none of them.
 
-**The references come first.** In a store that [checks references](Catalogs#references), one statement per field of the set which is a reference reads that every element the records name is stored. One that is not stored refuses the write with `InvalidOperationException` before anything is written, so the records of the register and its totals stay as they were, in the transaction of the application too.
+**The references come first.** In a store that [checks references](Catalogs#references), the write reads, before anything is written, that the recorder of a register which declares its document kinds names a stored document of one of them, and then, one statement per field of the set which is a reference, that every element or document the records name is stored. One that is not stored refuses the write with `InvalidOperationException` before anything is written, so the records of the register and its totals stay as they were, in the transaction of the application too.
 
 **2. The statements run in one transaction.** The write runs in the transaction of the session when one is open. Without one, it opens a `ReadCommitted` transaction, commits it, and on a failure rolls it back and throws the original exception. In a store that keeps tenants a session has no transaction of its own to open: without one the write throws `InvalidOperationException` before the database is touched, as [Tenants](Tenants#a-session-in-a-store-that-keeps-tenants) says.
 

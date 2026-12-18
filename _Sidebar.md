@@ -12,6 +12,7 @@
 - [Totals](Totals)
 - [Catalogs](Catalogs)
 - [Queries](Queries)
+- [Documents](Documents)
 - [Storage](Storage)
 - [Tenants](Tenants)
 

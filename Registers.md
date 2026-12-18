@@ -64,6 +64,8 @@ public sealed class Sale : AccumulationRecord
 
 The name of a register names its table and its constraints: a lowercase letter, then lowercase letters, digits or underscores, up to 59 characters. A periodic register with dimensions names its index `ix_<name>_dims` too: keep such a name to 55 characters, as PostgreSQL gives an identifier 63 bytes ([Storage](Storage#names)). A register that keeps totals has a limit of 50 characters, in [the rules](#the-rules).
 
+An information register or an accumulation register declares in `Recorders`, on its attribute, the document kinds whose documents write it: `[AccumulationRegister("stock", Recorders = [typeof(Receipt)])]`. The `Recorder` of a record and of a set stays a `Guid`, and a document converts to its id; a register which declares none takes any recorder id, and a register with independent write mode declares none, as [the rules](#the-rules) say. What the register does with its recorders, and how the documents are written into it, is on [Documents](Documents#the-recorders-a-register-declares).
+
 ### The standard properties
 
 The base classes carry the properties that every register stores the same way. Which of them a table has depends on the kind of the register.
@@ -112,6 +114,7 @@ The class:
 | An accumulation register has at least one `[Resource]`. | "at least one [Resource]" |
 | A balance register has no `[Requisite]`: only a turnover register stores requisites. | "only a turnover register stores requisites" |
 | An independent register has a periodicity or a dimension, so its records have a key. | "have no key" |
+| A register with independent write mode declares no `Recorders`: it has no recorder, and no document writes it. | "has Recorders and independent write mode" |
 | A register that keeps totals is a balance register. | "only a balance register keeps totals" |
 | The intervals of the totals are a day at the shortest: `TotalsPeriodicity` is not `Second`. | "cannot be kept by Second" |
 | A register that keeps totals has a name of at most 50 characters: it names a second table and its indexes. | "has more than 50 characters" |
@@ -137,7 +140,8 @@ The model of the store:
 | A name is used by one record class only. | "is used by more than one record class" |
 | Exactly one of a connection string and a data source is set. This check comes before any register is inspected. | "exactly one of a connection string or a data source" |
 | The totals table of a register, `<name>_totals`, is not the name of another register. | "is the name of the register" |
-| A reference of a field names a catalog of the store, registered with `Catalog<T>()` or `CatalogFrom`. | "is not a catalog of this store" |
+| A reference of a field names a catalog of the store or a document kind of it, registered with `Catalog<T>()`, `Document<T>()` or a `From`. | "is not a catalog of this store" or "is not a document kind of this store" |
+| A document kind a register declares in `Recorders` is a document kind of the store. | "is not a document kind of this store" |
 
 At run time, an operation that does not fit the register is refused with `InvalidOperationException`:
 
@@ -151,7 +155,7 @@ At run time, an operation that does not fit the register is refused with `Invali
 | A write of a register that keeps totals in a transaction of another isolation level than `ReadCommitted`. Nothing reaches the database. | "isolation level ReadCommitted" |
 | A set of an independent register with two records of one key. Nothing is written: the rules of the zone are read first where the register is periodic, which round the period of the key. | "more than one record with the" |
 | A write of a record with a null in a dimension of a register with independent write mode, or of one that keeps totals. Nothing reaches the database. | "a dimension of its records cannot be null" |
-| A write of a set whose reference names no stored element, in a store that checks references. Nothing is written. | "which is not stored" |
+| A write of a set whose reference names no stored element or document, or whose recorder names no stored document of the kinds its register declares, in a store that checks references. Nothing is written. | "which is not stored" and "names no stored document of the document kinds" |
 | A write of a record of a periodic information register left without a period, or of a set of an accumulation register with records and without `Period`. Nothing reaches the database, in every time zone of the store. | "has no period" or "set Period of the set" |
 | A write of the set of an information register with a `Period` on the set: every record has its own period. Nothing reaches the database. | "the Period of the set is not looked at" |
 

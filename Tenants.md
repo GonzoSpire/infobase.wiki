@@ -39,7 +39,7 @@ await transaction.CommitAsync();
 | `column` | The name of the column of the tenant, in every table. | `tenant_id` |
 | `setting` | The name of the setting of the transaction that holds the tenant. | `infobase.tenant_id` |
 
-The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`, `predefined`; and not `version` either, the name under which the readers of the catalogs answer the version of a row. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
+The names are the application's to choose: `WithTenancy("customer_id", "app.customer_id")`. The column matches `^[a-z][a-z0-9_]{0,62}$` and is not the name of a column a table already has: `period`, `recorder`, `line_number`, `movement`, `id`, `code`, `description`, `parent`, `is_group`, `owner`, `deletion_mark`, `predefined`, `number`, `number_period`, `date`, `posted`; and not `version` either, the name under which the readers of the catalogs answer the version of a row. The setting matches `^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`: lowercase letters, digits and underscores, in parts separated by dots.
 
 `store.Tenancy` is the `InfobaseTenancy` of the store, with its `ColumnName` and its `SettingName`, or null when the store keeps no tenants.
 
@@ -64,8 +64,9 @@ Every key and index starts with it:
 | A register subordinate to a recorder, an accumulation register too | `tenant_id`, `recorder`, `line_number` |
 | The totals table of a register | `tenant_id`, `period`, the dimensions |
 | A catalog | `tenant_id`, `id` |
+| A document kind | `tenant_id`, `id` |
 
-The unique index of a code series is `ux_<name>_code` on `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`, and the unique index of the names of the predefined elements is `ux_<name>_predef` on `(tenant_id, predefined)`. The indexes `ix_<name>_dims`, `ix_<name>_period`, `ix_<name>_parent` and `ix_<name>_owner` start with `tenant_id` too, so that a query of one tenant reads one range of every index.
+The unique index of a code series is `ux_<name>_code` on `(tenant_id, code)`, `(tenant_id, owner, code)` or `(tenant_id, parent, code)`, the unique index of the names of the predefined elements is `ux_<name>_predef` on `(tenant_id, predefined)`, and the unique index of the numbers of a document kind is `ux_<name>_number` on `(tenant_id, number_period, number)` or `(tenant_id, number)`. The indexes `ix_<name>_dims`, `ix_<name>_period`, `ix_<name>_parent`, `ix_<name>_owner` and `ix_<name>_date` start with `tenant_id` too, so that a query of one tenant reads one range of every index.
 
 So a code, an id and a recorder are unique within a tenant, and two tenants can hold one key of a register. No primary key guards a global uniqueness any more.
 
@@ -162,6 +163,14 @@ The totals table is locked as a whole, as [Totals](Totals#writing) says: the wri
 A catalog with [autonumbering](Catalogs#autonumbering) numbers every tenant apart. The greatest code is read among the rows of the tenant alone, which the policy leaves to the session, so two tenants give one and the same code: `00000000001` in each.
 
 The lock a numbered write takes is that of the series in the tenant: the tenant of the transaction is a part of its key. A tenant does not wait for the numbering of another.
+
+## Documents
+
+A [document](Documents) belongs to the tenant of its transaction, as an element and a record do. The column `tenant_id` stands first on its table, the primary key is `(tenant_id, id)`, the unique index of the numbers is on `(tenant_id, number_period, number)` or `(tenant_id, number)`, and the index of the date starts with the tenant: an id, a number and a date are unique within a tenant, and two tenants can hold one number.
+
+A document kind with numbers numbers every tenant apart, as a catalog with [autonumbering](Catalogs#autonumbering) does: the greatest number is read among the documents of the tenant alone, so two tenants give one and the same number, and the lock of the series is that of the tenant, which the tenant of the transaction is a part of. A number another tenant stored is free here.
+
+A [posting](Documents#posting) runs in the transaction of the tenant, as every read and write of the session does: the document and its movements are written there, and the movements a posting, an unposting, a delete or a mark takes away go from the rows of that tenant alone. `UsedByAsync` answers what refers to a document in the rows of the tenant of the transaction alone, the records it is the recorder of among them.
 
 ## Predefined elements
 

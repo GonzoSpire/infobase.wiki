@@ -2,7 +2,7 @@
 
 ## The schema
 
-Everything the library creates is in the schema `reg`, one table per register, and one more for the totals of a register that keeps them; and in the schema `cat`, one table per catalog. The name of the register or the catalog is the name of its table.
+Everything the library creates is in the schema `reg`, one table per register, and one more for the totals of a register that keeps them; in the schema `cat`, one table per catalog; and in the schema `doc`, one table per document kind. The name of the register, the catalog or the document kind is the name of its table.
 
 A table has the standard columns of its kind, then the fields by kind: the dimensions, the resources, the requisites. A column is named after the snake_case form of its property, and every identifier is quoted.
 
@@ -122,11 +122,59 @@ CREATE UNIQUE INDEX IF NOT EXISTS "ux_currencies_predef" ON "cat"."currencies" (
 - A requisite which is a [reference](Catalogs#references) is a `uuid` column, as a `Guid` is, with no index. A dimension of a register which is a reference is the same, and no index comes for it either: `ix_<name>_dims` stands on a periodic register with dimensions whatever their types. No index stands on a requisite or on `description` in any catalog, and none on a requisite of a register: an application makes its own where a condition reads often.
 - There are no foreign keys. The parent and the owner of an element are checked by the library, inside its own statements, and a reference is checked there where the store is told to check them.
 
+## Document tables
+
+The document kinds are in the schema `doc`, one table per document kind, with the standard columns the kind has, then the requisites. For `document_receipts`, `document_payments` and `document_adjustments` of [Documents](Documents), `store.Sql.CreateScript()` answers, after the registers and the catalogs:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS "doc";
+CREATE TABLE IF NOT EXISTS "doc"."document_receipts" (
+    "id" uuid NOT NULL,
+    "number" varchar(11) NOT NULL,
+    "number_period" timestamptz NOT NULL,
+    "date" timestamptz NOT NULL,
+    "posted" boolean NOT NULL,
+    "deletion_mark" boolean NOT NULL,
+    "store" uuid,
+    CONSTRAINT "pk_document_receipts" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_document_receipts_number" ON "doc"."document_receipts" ("number_period", "number");
+CREATE INDEX IF NOT EXISTS "ix_document_receipts_date" ON "doc"."document_receipts" ("date", "id");
+CREATE TABLE IF NOT EXISTS "doc"."document_payments" (
+    "id" uuid NOT NULL,
+    "number" varchar(11) NOT NULL,
+    "date" timestamptz NOT NULL,
+    "posted" boolean NOT NULL,
+    "deletion_mark" boolean NOT NULL,
+    CONSTRAINT "pk_document_payments" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "ux_document_payments_number" ON "doc"."document_payments" ("number");
+CREATE INDEX IF NOT EXISTS "ix_document_payments_date" ON "doc"."document_payments" ("date", "id");
+CREATE TABLE IF NOT EXISTS "doc"."document_adjustments" (
+    "id" uuid NOT NULL,
+    "date" timestamptz NOT NULL,
+    "posted" boolean NOT NULL,
+    "deletion_mark" boolean NOT NULL,
+    "corrects" uuid,
+    "invoice" uuid,
+    CONSTRAINT "pk_document_adjustments" PRIMARY KEY ("id")
+);
+CREATE INDEX IF NOT EXISTS "ix_document_adjustments_date" ON "doc"."document_adjustments" ("date", "id");
+```
+
+- `number` is a `varchar` of the length the kind names in `NumberLength`, `NOT NULL`; the column is absent when the length is zero, and so is the index `ux_<name>_number`.
+- `number_period` stands on the table of a kind whose numbers are unique within the day, the month, the quarter or the year of the date alone: the start of that period of the number of a document, as an instant. It is cut by PostgreSQL in the zone of the store, by the same expression the write, the search by number, the lock of the series and the read of the greatest number carry: [Documents](Documents#numbers-and-their-periods). As a plain date it would be read through the time zone of the session.
+- The index `ux_<name>_number` is unique on `(number_period, number)` where the numbers are unique within a period, and on `(number)` where they are unique across the whole kind.
+- The index `ix_<name>_date` stands on `(date, id)`: the order of a document kind is by date, then by id, and the index carries that whole order.
+- No column stores the version of a document: the readers answer the system column `xmin` of the row, as for an element. Nor stands anything for the numbering: the next number is read from the numbers stored, under a lock of the series, as the autonumbering of a catalog reads the next code. A requisite which is a reference is a `uuid`, with no index, as in a catalog.
+- There are no foreign keys. Where the store checks references, a requisite of a document which is one is checked inside the statements of the library, as in a catalog; the recorder of a register is checked for the kinds its register declares, and nothing else stands for it.
+
 ## Names
 
 - `Naming.SnakeCase` gives the name of a column from the name of a property: `PriceType` becomes `price_type`, `NomenclatureID` becomes `nomenclature_id`, `XMLParser` becomes `xml_parser`. `ColumnName` on the field attribute replaces it. A standard column is refused as a name, and in a catalog so are `path`, `visited` and `trail`, which the reader of a hierarchy gives to columns of its own query.
 - The name of a register matches `^[a-z][a-z0-9_]{0,58}$`: it names the table and its constraint `pk_<name>`.
 - The name of a catalog matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ux_<name>_predef` fits in the 63 bytes PostgreSQL gives an identifier. A longer one is refused when the store is built.
+- The name of a document kind matches `^[a-z][a-z0-9_]{0,52}$`: up to 53 characters, so that `ux_<name>_number` fits. A longer one is refused when the store is built.
 - A periodic register with dimensions gets the index `ix_<name>_dims` on the dimensions and the period. Without a period the primary key already covers the dimensions.
 
 PostgreSQL gives an identifier 63 bytes, and every name the library derives from the name of a register has to fit in them. The table and `pk_<name>` fit any allowed name. The index `ix_<name>_dims` fits a name of 55 characters: a periodic register with dimensions should keep its name that short. A name of 56 to 59 characters is accepted too, and the server then cuts the suffix off the name of the index, with a notice: the index is called `ix_<name>_dim`, `_di`, `_d` or `ix_<name>_`. The name of the register always fits inside, so the index keeps a name of its own. A register that keeps totals has a name of at most 50 characters, so that `pk_<name>_totals` and `ix_<name>_period` fit; a longer one is refused. The totals table `<name>_totals` cannot have the name of another register: the store is not built.
@@ -147,9 +195,11 @@ PostgreSQL gives an identifier 63 bytes, and every name the library derives from
 | `DateTimeOffset`, `DateTime` | `timestamptz` |
 | `DateOnly` | `date` |
 | An enumeration over `short`, `int` or `long` | `smallint`, `integer` or `bigint`: its underlying integer |
-| `Ref<TElement>`, a reference to an element of a catalog | `uuid`: the id of the element |
+| `Ref<TElement>`, a reference to an element of a catalog or to a document of a document kind | `uuid`: the id of the element or of the document |
 
-A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property. An enumeration is stored as its underlying integer, so it has to be over a `short`, an `int` or a `long`; one over another type is refused, as [the rules of a field](Registers#the-rules) say. A reference is stored as the id it holds, and the catalog it names has to be in the store: [references](Catalogs#references).
+A nullable property has the same type as its property. `SqlType` on the field attribute replaces the type derived from the property. An enumeration is stored as its underlying integer, so it has to be over a `short`, an `int` or a `long`; one over another type is refused, as [the rules of a field](Registers#the-rules) say. A reference is stored as the id it holds, and the catalog or the document kind it names has to be in the store: [references](Catalogs#references).
+
+The columns of a table of a document kind are the standard ones the kind stores and the requisites, with the types the [document tables](#document-tables) show.
 
 ## NULL
 
@@ -161,12 +211,14 @@ A write refuses a record with a null in a dimension before the database is touch
 
 In a table of a catalog, `NOT NULL` stands on `id`, `is_group` and `deletion_mark` alone. The columns `code`, `parent` and `owner` are nullable, and the library is what refuses an empty code of an element, a missing parent and a missing owner: in its own statements, before anything is written. A group may have no code. Where the store checks them, the library refuses a reference to an element which is not stored the same way, and lets a NULL and the empty reference through: [references](Catalogs#references).
 
+In a table of a document kind `NOT NULL` stands on every standard column: `id`, `number` and `number_period` where the kind stores them, and `date`, `posted` and `deletion_mark` always. The library refuses a document without a date before the database is touched, it alone sets the two flags, and a document of a kind with numbers is never stored without a number. The requisites are nullable, as in a catalog.
+
 In a store that keeps tenants the column `tenant_id` is `NOT NULL` in every table.
 
 ## Creating the schema
 
 - `await store.EnsureCreatedAsync()` creates the schemas and the tables where they do not exist yet: it runs `CreateScript()` in a transaction. In a store that keeps no tenants it then writes the [predefined elements](Catalogs#predefined-elements) that are absent, as `session.WritePredefinedAsync()` does.
-- `store.Sql.CreateScript()` answers the script: the part of the registers always, the part of the catalogs when the model has one. Give it to the tool that manages the migrations of the application.
+- `store.Sql.CreateScript()` answers the script: the part of the registers always, the part of the catalogs when the model has one, the part of the document kinds when it has one of those. Give it to the tool that manages the migrations of the application.
 - Everything in the script is `IF NOT EXISTS`: it is safe to run again, and it never alters a table that exists.
 - In a store that keeps tenants the script also enables and forces the row-level security of every table and creates its policy, under a guard that keeps the script safe to run again: [Tenants](Tenants#the-row-level-security).
 
